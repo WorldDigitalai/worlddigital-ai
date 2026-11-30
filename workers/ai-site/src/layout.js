@@ -375,8 +375,8 @@ export const ORG = {
   knowsAbout: ['Software development', 'SaaS', 'Custom software development', 'AI automation', 'API integration', 'EHR and EMR integration', 'Search engine optimization', 'Local SEO', 'Generative engine optimization (GEO)', 'Answer engine optimization (AEO)',
     'AI search visibility', 'Google Ads management', 'PPC management', 'Keyword research', 'Content marketing', 'Website design', 'Multi-location SEO'],
   areaServed: [{ '@type': 'Country', name: 'United States' }, { '@type': 'Country', name: 'Canada' }],
-  founder: { '@type': 'Person', name: 'Ahmad Awwad', url: `${SITE}/about`, sameAs: ['https://www.linkedin.com/in/ahmadawwad89'] },
-  sameAs: [...SOCIAL.map(([, u]) => u), BBB],
+  founder: { '@type': 'Person', name: 'Ahmad Awwad', url: `${SITE}/about`, sameAs: ['https://www.linkedin.com/in/ahmadawwad89', 'https://worlddigital.us/'] },
+  sameAs: [...SOCIAL.map(([, u]) => u), BBB, 'https://worlddigital.us/'],
 };
 
 export function crumbs(items) {

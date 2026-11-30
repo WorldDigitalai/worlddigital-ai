@@ -2,7 +2,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { AUTOPILOT_DEFAULTS, callAi, cleanAutopilot, gapDays, nextLocalHour, runAutopilot, savePost as saveAiPost } from './autopilot.js';
 import { sendEmail, validate } from './admin.js';
-import { applyDescriptionFixes } from './desc-fix.js';
+import { applyDescriptionFixes, applyTitleFixes } from './desc-fix.js';
 import { shareToBuffer } from './buffer.js';
 import { buildRealtime, buildReport, windowOf } from './analytics.js';
 
@@ -133,6 +133,8 @@ export class Store extends DurableObject {
       }
       // 2026-11-30: meta descriptions for the seeded posts, fitted to search results (exact old text only).
       applyDescriptionFixes((sql, ...values) => this.sql.exec(sql, ...values));
+      // 2026-11-30: a shorter title for the TikTok vs Instagram post (exact old text only).
+      applyTitleFixes((sql, ...values) => this.sql.exec(sql, ...values));
     });
   }
 

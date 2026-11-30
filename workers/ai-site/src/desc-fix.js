@@ -1,4 +1,4 @@
-// One-time description updates for the blog posts. A post's text is stored in the database (it was seeded from
+// One-time updates for the blog posts: descriptions and titles. A post's text is stored in the database (it was seeded from
 // content/blog once), so a new description in a markdown file does not reach a live post by itself.
 // Each row changes only while it still holds the exact old text, so anything edited in the blog editor is kept.
 // Every "to" is the description in content/blog/<slug>.md (a test checks this), so a fresh database matches too.
@@ -49,3 +49,33 @@ export function withDescriptionFix(post) {
   const fix = post && FIX_BY_SLUG.get(post.slug);
   return fix && post.description === fix.from ? { ...post, description: fix.to } : post;
 }
+
+// Titles, the same way: a post whose stored title (or SEO title) still holds the old text is shown with the new one, and the
+// one-time update below changes the stored row. The new title is also the post's title in its markdown file.
+export const TITLE_FIXES = [
+  { slug: "tiktok-vs-instagram-ads",
+    from: "TikTok Ads vs Instagram Ads: Which is Right for Your Business?",
+    to: "TikTok Ads vs Instagram Ads: Which Fits Your Business?" },
+];
+
+// Runs once: the kv flag remembers it. The SEO title changes too, but only where it still holds the old title.
+export function applyTitleFixes(exec, flag = 'title_fix_2026_11_30', now = new Date().toISOString()) {
+  if (first(exec(`SELECT v FROM kv WHERE k = ?`, flag))) return;
+  for (const { slug, from, to } of TITLE_FIXES) {
+    exec(`UPDATE posts SET title = ?, updated_at = ? WHERE slug = ? AND title = ?`, to, now, slug, from);
+    exec(`UPDATE posts SET seo_title = ? WHERE slug = ? AND seo_title = ?`, to, slug, from);
+  }
+  exec(`INSERT INTO kv (k,v) VALUES (?, ?)`, flag, now);
+}
+
+const TITLE_BY_SLUG = new Map(TITLE_FIXES.map((f) => [f.slug, f]));
+
+// The post as it is shown: a title that still holds the old text becomes the new one; anything else is left alone.
+export function withTitleFix(post) {
+  const fix = post && TITLE_BY_SLUG.get(post.slug);
+  if (!fix) return post;
+  return { ...post, ...(post.title === fix.from ? { title: fix.to } : {}), ...(post.seo_title === fix.from ? { seo_title: fix.to } : {}) };
+}
+
+// Everything applied to a post when it is read.
+export const withPostFixes = (post) => withTitleFix(withDescriptionFix(post));

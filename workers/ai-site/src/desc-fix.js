@@ -39,3 +39,13 @@ export function applyDescriptionFixes(exec, flag = 'desc_fix_2026_11_30', now = 
   }
   exec(`INSERT INTO kv (k,v) VALUES (?, ?)`, flag, now);
 }
+
+const FIX_BY_SLUG = new Map(DESCRIPTION_FIXES.map((f) => [f.slug, f]));
+
+// The same rule, applied when a post is read: while the stored text is still the old one, the post is shown with the
+// new one. Anything else, including an edit made in the blog editor, is shown as stored. This covers the time before
+// the database has run the update above (it runs when the store next starts).
+export function withDescriptionFix(post) {
+  const fix = post && FIX_BY_SLUG.get(post.slug);
+  return fix && post.description === fix.from ? { ...post, description: fix.to } : post;
+}

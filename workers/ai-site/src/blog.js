@@ -56,7 +56,9 @@ ${filters}
 </div></section>
 <section class="sec" style="padding-top:44px"><div class="wrap"><div class="grid3">${shown.map(card).join('') || '<p class="muted">No posts yet.</p>'}</div></div></section>`;
   return page({
-    path: '/blog', canonical: category ? `${SITE}/blog?topic=${category}` : `${SITE}/blog`, prod,
+    path: '/blog', canonical: `${SITE}/blog`, prod,
+    // A topic page is a thin archive of posts already listed on /blog: keep it out of search, but let its links be followed.
+    ...(category ? { robots: 'noindex, follow' } : {}),
     title: catName ? `${catName} Guides | WorldDigital.ai Blog` : 'Blog: SEO, AI Search & Google Ads Guides | WorldDigital.ai',
     description: catName
       ? clip(`${catName} guides for small and growing businesses: ${shown.length} plain-English article${shown.length === 1 ? '' : 's'} from the WorldDigital.ai team, with practical steps you can use today.`, 160)

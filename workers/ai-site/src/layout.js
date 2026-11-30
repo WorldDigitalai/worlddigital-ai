@@ -304,7 +304,7 @@ export function page(o) {
 <title>${esc(o.title)}</title>
 <meta name="description" content="${esc(o.description)}">
 
-${o.noindex ? '<meta name="robots" content="noindex, nofollow">' : '<meta name="robots" content="index, follow, max-image-preview:large">'}
+${o.robots ? `<meta name="robots" content="${esc(o.robots)}">` : o.noindex ? '<meta name="robots" content="noindex, nofollow">' : '<meta name="robots" content="index, follow, max-image-preview:large">'}
 <link rel="canonical" href="${esc(o.canonical || url)}">
 <meta property="og:type" content="${o.ogType || 'website'}">
 <meta property="og:site_name" content="WorldDigital.ai">

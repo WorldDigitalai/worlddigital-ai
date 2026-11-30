@@ -25,14 +25,14 @@ export const DESCRIPTION_FIXES = [
     from: "Why advertising on a single platform is no longer enough — and how running coordinated campaigns across Google, Meta, TikTok, and Snapchat drives compounding results for SMBs.",
     to: "Advertising on one platform is no longer enough. See how coordinated Google, Meta, TikTok, and Snapchat campaigns compound results for small businesses." },
   { slug: "youtube-shorts-marketing-guide",
-    from: "Complete guide to YouTube Shorts marketing for businesses in 2026 — how Shorts ads work, what content performs, budgets, and how to reach YouTube's 2B+ users with short-form video.",
-    to: "A 2026 guide to YouTube Shorts marketing for businesses: how Shorts ads work, what content performs, budgets, and how to reach 2B+ viewers." },
+    from: "A 2026 guide to YouTube Shorts marketing for businesses: how Shorts ads work, what content performs, budgets, and how to reach 2B+ viewers.",
+    to: "A 2026 guide to YouTube Shorts advertising for businesses: how Shorts ads work, what content performs, budgets, and how to reach 2B+ viewers." },
 ];
 
 const first = (cursor) => { const rows = cursor.toArray(); return rows.length ? rows[0] : null; };
 
 // exec is storage.sql.exec of the Durable Object, bound. Runs once: the kv flag remembers it.
-export function applyDescriptionFixes(exec, flag = 'desc_fix_2026_11_30', now = new Date().toISOString()) {
+export function applyDescriptionFixes(exec, flag = 'desc_fix_2026_12_01', now = new Date().toISOString()) {
   if (first(exec(`SELECT v FROM kv WHERE k = ?`, flag))) return;
   for (const { slug, from, to } of DESCRIPTION_FIXES) {
     exec(`UPDATE posts SET description = ?, updated_at = ? WHERE slug = ? AND description = ?`, to, now, slug, from);

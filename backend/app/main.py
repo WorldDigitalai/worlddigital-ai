@@ -866,7 +866,17 @@ async def chat_reply(request: Request):
     if not store().hit("chat:" + client_ip(request), s.chat_daily_limit):
         raise ApiError("rate limited", 429, "You've reached today's chat limit. Please use the contact page and we'll reply within one business day.")
     facts, hits = await run_in_threadpool(_rag_facts, messages[-1]["content"], 4, 700)
-    text, covered = await run_in_threadpool(chat.reply, s, messages, facts)
+    try:
+        text, covered = await run_in_threadpool(chat.reply, s, messages, facts)
+    except ApiError as e:
+        # The chat writes its reply with OpenAI alone. When that call fails (key, quota, model access, outage) answer from the
+        # site's own provider chain instead (Cerebras, Claude, OpenAI in the admin's order, with their switches and caps).
+        log.warning("chat: OpenAI reply failed (%s); answering from the knowledge base chain", str(e)[:200])
+        out = await run_in_threadpool(_rag_call, lambda: rag().answer(messages[-1]["content"], 6, ["ai"], public=True))
+        text, covered = str(out.get("answer") or "").strip()[:1200], bool(out.get("covered", True))
+        if not text:
+            raise
+        hits = [{"url": x["url"]} for x in out.get("sources") or []]
     if "WorldDigitalSiteTest" not in request.headers.get("user-agent", ""):   # our own site tests are not visitor questions
         await run_in_threadpool(lambda: rag().log_question(messages[-1]["content"], text, covered, hits))
     return json_ok({"reply": text})

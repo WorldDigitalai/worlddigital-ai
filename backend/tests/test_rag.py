@@ -199,6 +199,19 @@ def test_search_and_cited_answer(env):
     assert "$9.99" in a["answer"] and a["sources"][0]["url"].startswith("https://worlddigital.ai") and a["passages"]
 
 
+def test_chat_answers_from_the_provider_chain_when_the_direct_openai_reply_fails(env, monkeypatch):
+    """The chat writes its reply with OpenAI alone; if that call fails the visitor must still get an answer, not an error."""
+    c, w = env
+    c.post("/api/admin/rag/index", headers=H, json={"source": "ai"})
+    from app import chat as chat_mod
+
+    def broken(*a, **k):
+        raise services.ApiError("OpenAI 429: insufficient_quota", 502)
+    monkeypatch.setattr(chat_mod, "reply", broken)
+    r = c.post("/api/tools/chat", headers=H, json={"messages": [{"role": "user", "content": "How much is keyword research? 9.99"}]})
+    assert r.status_code == 200 and "$9.99" in r.json()["reply"]
+
+
 def test_chat_is_grounded_logged_and_survives_empty_index(env):
     c, w = env
     q = {"messages": [{"role": "user", "content": "How much is keyword research?"}]}

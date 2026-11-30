@@ -331,16 +331,6 @@ export class Store extends DurableObject {
     this.sql.exec(`INSERT INTO hits (ts,path,ref,channel,country,device,browser,vid) VALUES (?,?,?,?,?,?,?,?)`,
       Math.floor(h.ts), h.path, h.ref || '', h.channel || 'direct', h.country || 'XX', h.device || 'desktop', h.browser || 'Other', h.vid);
   }
-  // True at most once per `hours` for each alert key, so an outage sends one email, not one every 15 minutes.
-  alertDue(key, hours) {
-    const k = `alert:${key}`;
-    const last = one(this.sql.exec(`SELECT v FROM kv WHERE k = ?`, k));
-    const t = Date.now();
-    if (last && t - Date.parse(last.v) < hours * 3600e3) return false;
-    this.sql.exec(`INSERT OR REPLACE INTO kv (k,v) VALUES (?, ?)`, k, new Date(t).toISOString());
-    return true;
-  }
-
   pruneHits() { this.sql.exec(`DELETE FROM hits WHERE ts < ?`, Date.now() - 120 * 864e5); }
   recordHits(list) { for (const h of list) this.recordHit(h); }
   // Times are US Central. One query reads the rows of this and the previous period; buildReport() does the rest in memory.

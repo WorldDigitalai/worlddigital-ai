@@ -4,6 +4,7 @@
 import { page, faqSchema, esc, SITE } from './layout.js';
 import { PAGES, REDIRECTS } from './pages.js';
 import { blogIndex, blogPost, feed, seedPosts } from './blog.js';
+import { withDescriptionFix } from './desc-fix.js';
 import { handleAdmin, sendEmail, sha256 } from './admin.js';
 import { ROBOTS, LLMS, LLMS_FULL, UPDATED } from './crawl-text.js';
 import { SOCIAL_UPDATED } from './social.js';
@@ -277,7 +278,7 @@ ${key ? `<script src="/ask.js" data-key="${key}" async></script>` : ''}`;
     if (path === '/blog' && url.searchParams.get('topic') === 'ai-and-marketing') return redirect('/blog?topic=ai-marketing');
     if (['/sitemap.xml', '/sitemap.txt', '/llms.txt', '/llms-full.txt', '/blog', '/blog/feed.xml'].includes(path) || path.startsWith('/blog/')) {
       let st, posts, fb = false;
-      try { st = store(env); await ensureSeed(st); posts = await st.listPosts(); }
+      try { st = store(env); await ensureSeed(st); posts = (await st.listPosts()).map(withDescriptionFix); }
       catch (e) { if (!isDbDown(e)) throw e; console.log('database unavailable, serving the bundled posts:', String(e.message).slice(0, 120)); fb = true; posts = fallbackPosts(); }
       if (fb) {
         const r = await blogFromPosts(path, url, posts, prod);
@@ -295,7 +296,7 @@ ${key ? `<script src="/ask.js" data-key="${key}" async></script>` : ''}`;
       }
       const slug = decodeURIComponent(path.slice(6)).toLowerCase();
       if (!/^[a-z0-9-]+$/.test(slug)) return redirect('/blog'); // old WordPress addresses (tags, feeds, sitemaps)
-      const p = await st.getPost(slug);
+      const p = withDescriptionFix(await st.getPost(slug));
       if (p?.redirect) return redirect(`/blog/${p.redirect}`);
       if (!p) return redirect('/blog'); // retired post from the old site: the blog, not a dead end
       if (!p.live) {
@@ -336,7 +337,11 @@ ${key ? `<script src="/ask.js" data-key="${key}" async></script>` : ''}`;
 // Emails the owner when the tools API stops answering: at most one email every 6 hours (the check runs every 15 minutes).
 async function alertOwner(env, detail) {
   console.log('tools API:', detail);
-  if (!(await store(env).alertDue('api', 6))) return;
+  try {   // at most one email every 6 hours, remembered by the Cache API (the check runs every 15 minutes)
+    const key = new Request('https://worlddigital.ai/__alerts/tools-api');
+    if (await caches.default.match(key)) return;
+    await caches.default.put(key, new Response('sent', { headers: { 'Cache-Control': 'max-age=21600' } }));
+  } catch (e) { console.log('alert throttle unavailable:', String((e && e.message) || e).slice(0, 120)); }
   const to = String(env.ADMIN_EMAILS || '').split(',').map((x) => x.trim()).filter(Boolean)[0];
   if (!to) return;
   await sendEmail(env, to, 'worlddigital.ai: the tools API is not responding',

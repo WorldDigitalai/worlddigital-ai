@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { DESCRIPTION_FIXES, applyDescriptionFixes } from '../src/desc-fix.js';
+import { DESCRIPTION_FIXES, applyDescriptionFixes, withDescriptionFix } from '../src/desc-fix.js';
 
 const mdDescription = (slug) => {
   const url = new URL(`../content/blog/${slug}.md`, import.meta.url);
@@ -54,4 +54,14 @@ test('changes only rows that still hold the exact old text, and runs once', () =
   db.prepare('UPDATE posts SET description = ? WHERE slug = ?').run(a.from, a.slug);
   applyDescriptionFixes(adapter(db), 'test_flag', '2026-12-01T00:00:00.000Z');
   assert.equal(get(a.slug).description, a.from);
+});
+
+test('a post still holding the old text is shown with the new text; anything else is left alone', () => {
+  const [a] = DESCRIPTION_FIXES;
+  assert.equal(withDescriptionFix({ slug: a.slug, title: 'T', description: a.from }).description, a.to);
+  assert.equal(withDescriptionFix({ slug: a.slug, description: 'Edited by the owner.' }).description, 'Edited by the owner.');
+  assert.equal(withDescriptionFix({ slug: 'not-a-seeded-post', description: a.from }).description, a.from);
+  assert.equal(withDescriptionFix(null), null);
+  const done = { slug: a.slug, description: a.to };
+  assert.equal(withDescriptionFix(done), done);
 });

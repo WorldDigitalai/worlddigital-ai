@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - run: pip install requests
+      - run: pip install requests==2.34.2
       - run: python tools/mcp_full_check.py
         env:
           API: https://worlddigital-ai-api-250920469327.us-central1.run.app

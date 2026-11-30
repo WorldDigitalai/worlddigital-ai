@@ -9,8 +9,9 @@ on:
 
 # One-time setup: run backend/setup-gcp.sh in Google Cloud Shell. GitHub signs in to Google with
 # Workload Identity Federation (short-lived tokens, no stored service-account key).
-# Secret values live only in Google Secret Manager: MONGODB_URI, OPENAI_API_KEY, DATAFORSEO_LOGIN,
-# DATAFORSEO_PASSWORD, STRIPE_SECRET_KEY, RESEND_API_KEY, INTERNAL_TOKEN
+# Most secrets are read from Google Secret Manager (MONGODB_URI, OPENAI_API_KEY, DATAFORSEO_LOGIN,
+# DATAFORSEO_PASSWORD, STRIPE_SECRET_KEY, RESEND_API_KEY, INTERNAL_TOKEN). The rest are passed from GitHub
+# secrets as Cloud Run environment variables; moving them to Secret Manager is still to do.
 env:
   SERVICE: worlddigital-ai-api
   REGION: us-central1
@@ -32,13 +33,14 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg  # blog video tests
       - run: uv sync --frozen || uv sync
+      - run: uvx ruff@0.17.5 check --select E9,F app tests   # syntax errors, unused names, redefinitions
       - run: uv run pytest -q
       - name: Production image uses the tested versions
         run: |
           uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/req.lock --quiet
           diff <(grep -v '^#' requirements.lock) <(grep -v '^#' /tmp/req.lock) || { echo "::error::requirements.lock is stale: run uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.lock"; exit 1; }
       - name: Dependency vulnerability scan
-        run: uvx pip-audit -r requirements.lock --progress-spinner off
+        run: uvx pip-audit@2.10.1 -r requirements.lock --progress-spinner off
 
   deploy:
     needs: test
@@ -88,7 +90,6 @@ jobs:
             # optional: switch on more cards on the admin Analytics page (empty = that card says what it needs)
             OPENAI_ADMIN_KEY=${{ secrets.OPENAI_ADMIN_KEY }}
             ANTHROPIC_ADMIN_KEY=${{ secrets.ANTHROPIC_ADMIN_KEY }}
-            MERCURY_API_TOKEN=${{ secrets.MERCURY_API_TOKEN }}
             CLOUDFLARE_API_TOKEN=${{ secrets.CLOUDFLARE_API_TOKEN }}
             CLOUDFLARE_ZONE_ID=${{ secrets.CLOUDFLARE_ZONE_ID }}
             GOOGLE_SERVICE_ACCOUNT_B64=${{ secrets.GOOGLE_SERVICE_ACCOUNT_B64 }}

@@ -337,6 +337,17 @@ ${key ? `<script src="/ask.js" data-key="${key}" async></script>` : ''}`;
   return notFound(prod);
 }
 
+// Emails the owner when the tools API stops answering: at most one email every 6 hours (the check runs every 15 minutes).
+async function alertOwner(env, detail) {
+  console.log('tools API:', detail);
+  if (!(await store(env).alertDue('api', 6))) return;
+  const to = String(env.ADMIN_EMAILS || '').split(',').map((x) => x.trim()).filter(Boolean)[0];
+  if (!to) return;
+  await sendEmail(env, to, 'worlddigital.ai: the tools API is not responding',
+    `<p style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6">${esc(detail)}</p>` +
+    '<p style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#4A5B70">The check runs every 15 minutes and sends at most one of these emails every 6 hours. Check the Cloud Run service worlddigital-ai-api and the latest Deploy tools API run in GitHub.</p>').catch(() => {});
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -387,7 +398,9 @@ export default {
   },
   async scheduled(event, env, ctx) {
     if (event.cron === '*/15 * * * *') {   // only the collector runs on this schedule
-      ctx.waitUntil(backend(env, 'POST', '/api/admin/collect', {}, 120000).then((r) => { if (!r.ok) console.log('collect', r.status); }).catch((e) => console.log('collect', e.message)));
+      ctx.waitUntil(backend(env, 'POST', '/api/admin/collect', {}, 120000)
+        .then((r) => { if (!r.ok) return alertOwner(env, `The data collector answered with status ${r.status}.`); })
+        .catch((e) => alertOwner(env, `The data collector could not be reached (${String((e && e.message) || e).slice(0, 120)}).`)));
       return;
     }
     if (env.PING_SEARCH === '1') ctx.waitUntil(pingNew(env));

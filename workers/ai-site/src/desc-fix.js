@@ -1,0 +1,41 @@
+// One-time description updates for the blog posts. A post's text is stored in the database (it was seeded from
+// content/blog once), so a new description in a markdown file does not reach a live post by itself.
+// Each row changes only while it still holds the exact old text, so anything edited in the blog editor is kept.
+// Every "to" is the description in content/blog/<slug>.md (a test checks this), so a fresh database matches too.
+export const DESCRIPTION_FIXES = [
+  { slug: "best-google-ads-automation-tool",
+    from: "Comparing Google Ads automation tools for small businesses — Google's own Smart Campaigns, third-party tools, and fully managed AI services. Which approach actually saves time and improves results?",
+    to: "Compare Google Ads automation tools for small businesses: Smart Campaigns, third-party software, and managed AI. Which saves the most time and boosts results?" },
+  { slug: "essential-strategies-for-effective-digital-marketing-in-2026",
+    from: "The digital marketing landscape has changed dramatically. Here are the five strategies that separate growing SMBs from those stuck in plateau — including AI content, multi-platform ads, and first-party data.",
+    to: "Five digital marketing strategies that separate growing small businesses from stalled ones in 2026: AI content, multi-platform ads, and first-party data." },
+  { slug: "google-ads-management-local-businesses",
+    from: "How local businesses can use Google Ads to generate phone calls, form fills, and in-store visits. A practical guide to campaign types, budgets, and avoiding common mistakes.",
+    to: "How local businesses use Google Ads to get calls, form fills, and store visits: campaign types, realistic budgets, and the common mistakes to avoid." },
+  { slug: "how-ai-marketing-automation-works",
+    from: "A plain-English explanation of how AI marketing automation works — from ad creative generation to campaign optimization and reporting. What it does, what it doesn't, and what to expect.",
+    to: "A plain-English guide to AI marketing automation, from ad creative to campaign optimization and reporting. What it does, what it doesn't, what to expect." },
+  { slug: "snapchat-marketing-strategies",
+    from: "Discover the top Snapchat marketing strategies that help small businesses reach Gen Z and millennial customers. Learn which ad formats, targeting approaches, and content types drive real results.",
+    to: "The best Snapchat marketing strategies for small businesses to reach Gen Z and millennials: which ad formats, targeting, and content drive real results." },
+  { slug: "tiktok-vs-instagram-ads",
+    from: "Comparing TikTok Ads and Instagram Ads for SMBs in 2026. We break down audience differences, ad formats, costs, and which platform delivers better ROI for your business type.",
+    to: "TikTok Ads vs Instagram Ads for small businesses in 2026: audience, ad formats, costs, and which platform delivers better ROI for your business type." },
+  { slug: "why-businesses-need-omnichannel-ads",
+    from: "Why advertising on a single platform is no longer enough — and how running coordinated campaigns across Google, Meta, TikTok, and Snapchat drives compounding results for SMBs.",
+    to: "Advertising on one platform is no longer enough. See how coordinated Google, Meta, TikTok, and Snapchat campaigns compound results for small businesses." },
+  { slug: "youtube-shorts-marketing-guide",
+    from: "Complete guide to YouTube Shorts marketing for businesses in 2026 — how Shorts ads work, what content performs, budgets, and how to reach YouTube's 2B+ users with short-form video.",
+    to: "A 2026 guide to YouTube Shorts marketing for businesses: how Shorts ads work, what content performs, budgets, and how to reach 2B+ viewers." },
+];
+
+const first = (cursor) => { const rows = cursor.toArray(); return rows.length ? rows[0] : null; };
+
+// exec is storage.sql.exec of the Durable Object, bound. Runs once: the kv flag remembers it.
+export function applyDescriptionFixes(exec, flag = 'desc_fix_2026_11_30', now = new Date().toISOString()) {
+  if (first(exec(`SELECT v FROM kv WHERE k = ?`, flag))) return;
+  for (const { slug, from, to } of DESCRIPTION_FIXES) {
+    exec(`UPDATE posts SET description = ?, updated_at = ? WHERE slug = ? AND description = ?`, to, now, slug, from);
+  }
+  exec(`INSERT INTO kv (k,v) VALUES (?, ?)`, flag, now);
+}

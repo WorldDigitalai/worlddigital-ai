@@ -1,0 +1,48 @@
+name: Restore drill (monthly)
+# Proves the backups can be read back. It exports the same data as backup.yml, encrypts it with the same key,
+# decrypts it again and checks the contents. It writes to no database. If this fails, the next real restore
+# would fail too, so treat a failure as urgent.
+on:
+  schedule:
+    - cron: "11 15 1 * *"   # 1st of the month, ~10 am Chicago
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TOKEN: ${{ secrets.TOOLS_API_TOKEN }}
+      PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE || secrets.TOOLS_API_TOKEN }}
+      API: https://worlddigital-ai-api-250920469327.us-central1.run.app
+      SITE: https://worlddigital.ai
+    steps:
+      - name: Export (the same calls as the nightly backup)
+        run: |
+          mkdir -p drill && cd drill
+          code=$(curl -s -o mongo.json -w "%{http_code}" "$API/api/admin/backup" -H "x-internal-token: $TOKEN" --max-time 280)
+          [ "$code" = "200" ] || { echo "::error::MongoDB export returned $code: $(head -c 300 mongo.json)"; exit 1; }
+          code=$(curl -s -o site.json -w "%{http_code}" "$SITE/api/site/backup?part=data" -H "x-internal-token: $TOKEN" --max-time 120)
+          [ "$code" = "200" ] || { echo "::error::site export returned $code: $(head -c 300 site.json)"; exit 1; }
+      - name: Encrypt, decrypt and compare
+        run: |
+          cd drill
+          tar czf backup.tar.gz mongo.json site.json
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in backup.tar.gz -out backup.tar.gz.enc -pass env:PASSPHRASE
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in backup.tar.gz.enc -out restored.tar.gz -pass env:PASSPHRASE
+          mkdir restored && tar xzf restored.tar.gz -C restored
+          cmp mongo.json restored/mongo.json && cmp site.json restored/site.json && echo "round trip is identical"
+      - name: Check the contents
+        run: |
+          cd drill/restored
+          python3 - <<'EOF'
+          import json
+          m = json.load(open('mongo.json'))
+          s = json.load(open('site.json'))
+          total = sum(m['counts'].values())
+          assert total > 0, 'MongoDB export has no documents'
+          assert len(s['posts']) >= 8, f"only {len(s['posts'])} blog posts in the export"
+          assert 'redirects' in s and 'leads' in s, 'blog export is missing a section'
+          print(f"::notice title=Restore drill::{total} MongoDB documents, {len(s['posts'])} blog posts, {len(s['leads'])} leads read back")
+          EOF

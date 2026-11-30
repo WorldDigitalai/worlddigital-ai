@@ -77,7 +77,7 @@ jobs:
           { echo "## Lighthouse (${{ matrix.device }})"; cat summary.md; } >> "$GITHUB_STEP_SUMMARY"
           cat summary.md
       # Full HTML reports are ~13 MB per run: keep a week, and never fail the check over storage
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
           name: lighthouse-${{ matrix.device }}

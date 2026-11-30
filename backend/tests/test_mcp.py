@@ -58,7 +58,7 @@ def sign_in(c, allow=True):
     return cid, verifier, q
 
 
-def test_mcp_needs_sign_in_and_describes_how(env, live):
+def test_mcp_needs_sign_in_and_describes_how(env, live):  # noqa: F811  (fixture shared from test_rag)
     c = live
     if True:
         r = rpc(c, None, "tools/list")
@@ -72,7 +72,7 @@ def test_mcp_needs_sign_in_and_describes_how(env, live):
         assert c.get("/api/tools/health").status_code == 200    # the rest of the API is untouched
 
 
-def test_mcp_sign_in_tools_refresh_and_revoke(env, live, monkeypatch):
+def test_mcp_sign_in_tools_refresh_and_revoke(env, live, monkeypatch):  # noqa: F811  (fixture shared from test_rag)
     c = live
     c.post("/api/admin/rag/index", headers=H, json={})
     if True:

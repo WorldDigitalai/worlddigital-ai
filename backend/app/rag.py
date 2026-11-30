@@ -1839,7 +1839,6 @@ class Rag:
                 continue
             finally:
                 pass
-            done_ms = a.get("ms")
             if a.get("cached"):
                 ready += 1
             sim, near = getattr(self._local, "last_similar", (0.0, ""))

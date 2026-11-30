@@ -5,7 +5,8 @@ name: Backup (MongoDB + blog store)
 #     private and customer documents (without embeddings), questions, metrics, sync history
 #   Blog store (worlddigital.ai /api/site/backup): posts, redirects, media, form leads, settings, admin log
 #     (never sign-in tokens, sessions or the signing key)
-# Encrypted with AES-256 (openssl, PBKDF2) using the TOOLS_API_TOKEN secret as the password.
+# Encrypted with AES-256 (openssl, PBKDF2) using the BACKUP_PASSPHRASE secret as the password; until that
+# secret is set, the TOOLS_API_TOKEN secret is used (backups made before the change need that one).
 # Restore: tools/restore_backup.py (instructions at the top of that file).
 on:
   schedule:
@@ -19,6 +20,7 @@ jobs:
     timeout-minutes: 30
     env:
       TOKEN: ${{ secrets.TOOLS_API_TOKEN }}
+      PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE || secrets.TOOLS_API_TOKEN }}
       API: https://worlddigital-ai-api-250920469327.us-central1.run.app
       SITE: https://worlddigital.ai
     steps:
@@ -46,7 +48,7 @@ jobs:
       - name: Encrypt
         run: |
           tar czf backup.tar.gz -C b .
-          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in backup.tar.gz -out backup.tar.gz.enc -pass env:TOKEN
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in backup.tar.gz -out backup.tar.gz.enc -pass env:PASSPHRASE
           rm -rf b backup.tar.gz
           ls -l backup.tar.gz.enc
       - uses: actions/upload-artifact@v5

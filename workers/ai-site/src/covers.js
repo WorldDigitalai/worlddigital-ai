@@ -9,12 +9,16 @@ export const COVER_WINDOW_DAYS = 14;
 export const MODEL_IMAGE = '@cf/black-forest-labs/flux-1-schnell';
 const MAX_BYTES = 1900 * 1024; // a stored row holds at most 2 MB
 
-export function coverPrompt(title, category = '') {
-  const topic = String(title || '').slice(0, 140);
-  return `Modern, clean editorial illustration for a business blog post titled "${topic}" (topic: ${category || topic}). ` +
+// The title is left out on purpose: when it was in the prompt, the picture came out with the title drawn into it, garbled.
+export function coverPrompt(category = '') {
+  const topic = String(category || 'search visibility and business growth').slice(0, 80);
+  return `Modern, clean editorial illustration about ${topic} for a business blog. ` +
     'Flat vector style with soft depth, navy (#0E1A2B), warm red (#C13A2A) and white, plenty of empty space, professional and optimistic. ' +
-    'Absolutely no text, letters, numbers, logos, brand marks or real people\'s faces.';
+    'Wordless: no letters, words, numbers, symbols, logos, brand marks or real people\'s faces anywhere in the picture.';
 }
+
+// Covers that came out with garbled text in the picture. Their posts get a new cover, once a new one can be made.
+export const REDO_COVER_IDS = new Set(['f612f07c47a64e63b6b8']);
 
 export function b64ToBytes(b64) {
   const bin = atob(String(b64 || ''));
@@ -33,7 +37,8 @@ export function imageType(b) {
 
 // A live post, published within the window, that has no cover yet.
 export function needsCover(p, now = Date.now()) {
-  return !!(p && p.live && !p.cover_id && p.published_at && Date.parse(p.published_at) > now - COVER_WINDOW_DAYS * DAY);
+  const none = !!p && (!p.cover_id || REDO_COVER_IDS.has(p.cover_id));
+  return !!(p && p.live && none && p.published_at && Date.parse(p.published_at) > now - COVER_WINDOW_DAYS * DAY);
 }
 
 export function postsNeedingCovers(posts, now = Date.now()) {
@@ -57,7 +62,7 @@ export async function makeCover(env, p, { ask = callAi } = {}) {
     console.log('cover: house illustration failed, trying Workers AI:', String((e && e.message) || e).slice(0, 160));
   }
   // The model takes a prompt and a step count only (it rejects width and height), so its default size is used.
-  const out = await env.AI.run(MODEL_IMAGE, { prompt: coverPrompt(p.title, p.category), steps: 8 });
+  const out = await env.AI.run(MODEL_IMAGE, { prompt: coverPrompt(p.category), steps: 8 });
   if (!out || !out.image) throw new Error('Workers AI returned no picture');
   const bytes = b64ToBytes(out.image);
   if (!bytes.byteLength || bytes.byteLength > MAX_BYTES) throw new Error('the picture is empty or too large');
@@ -73,7 +78,7 @@ export async function backfillCover(env, st, post, { throttleMinutes = 30, cache
   if (await c.match(key)) return 'throttled';
   await c.put(key, new Response('1', { headers: { 'Cache-Control': `max-age=${throttleMinutes * 60}` } }));
   const full = await st.getPost(post.slug);   // the list leaves out the body
-  if (!full || !full.live || full.cover_id) return 'not-needed';
+  if (!full || !full.live || (full.cover_id && !REDO_COVER_IDS.has(full.cover_id))) return 'not-needed';
   const made = await (make || makeCover)(env, full);
   const id = await st.putMedia(made.bytes.buffer, made.type, made.alt, 'cover');
   const saved = await st.savePost({ originalSlug: full.slug, slug: full.slug, title: full.title, seo_title: full.seo_title,

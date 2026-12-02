@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODEL_IMAGE, backfillCover, b64ToBytes, coverPrompt, imageType, makeCover, needsCover, postsNeedingCovers } from '../src/covers.js';
+import { MODEL_IMAGE, REDO_COVER_IDS, backfillCover, b64ToBytes, coverPrompt, imageType, makeCover, needsCover, postsNeedingCovers } from '../src/covers.js';
 
 const NOW = Date.parse('2026-12-02T18:00:00Z');
 const live = (over = {}) => ({ slug: 's', title: 'A title', live: true, cover_id: null, published_at: '2026-12-02T15:00:00.000Z', ...over });
@@ -29,6 +29,7 @@ test('needsCover: only live posts from the last 14 days that have no cover', () 
   assert.equal(needsCover(live({ published_at: null }), NOW), false);
   assert.equal(needsCover(live({ published_at: '2026-11-01T00:00:00Z' }), NOW), false);
   assert.equal(needsCover(null, NOW), false);
+  assert.equal(needsCover(live({ cover_id: [...REDO_COVER_IDS][0] }), NOW), true);   // a garbled cover is made again
 });
 
 test('postsNeedingCovers: newest first, and only the ones that need a cover', () => {
@@ -44,11 +45,12 @@ test('imageType reads PNG, JPEG and WebP from the bytes and rejects anything els
   assert.throws(() => imageType(new Uint8Array([1, 2, 3, 4])), /not a PNG, JPEG or WebP/);
 });
 
-test('b64ToBytes decodes raw base64 and coverPrompt keeps the title and the no-text rule', () => {
+test('b64ToBytes decodes raw base64; coverPrompt uses the category and leaves the title out', () => {
   assert.deepEqual([...b64ToBytes('AQID')], [1, 2, 3]);
-  const p = coverPrompt('What Is Enterprise SEO?', 'SEO');
-  assert.match(p, /What Is Enterprise SEO\?/);
-  assert.match(p, /Absolutely no text/);
+  const p = coverPrompt('SEO');
+  assert.match(p, /about SEO/);
+  assert.match(p, /Wordless/);
+  assert.doesNotMatch(coverPrompt(''), /undefined/);
 });
 
 test('makeCover uses the house illustration when it works', async () => {
@@ -94,6 +96,14 @@ test('a failed picture still waits for the throttle before the next try', async 
   await assert.rejects(backfillCover({}, st, { slug: 's' }, { cache, make: async () => { throw new Error('no picture'); } }), /no picture/);
   assert.equal(await backfillCover({}, st, { slug: 's' }, { cache, make: async () => { throw new Error('must not run'); } }), 'throttled');
   assert.equal(st.saves.length, 0);
+});
+
+test('a post with a garbled cover gets a new one', async () => {
+  const bad = [...REDO_COVER_IDS][0];
+  const st = fakeStore({ slug: 's', live: true, cover_id: bad, title: 'T', body: 'B' });
+  const out = await backfillCover({}, st, { slug: 's' }, { cache: fakeCache(), make: async () => ({ bytes: b64ToBytes(PNG_B64), type: 'image/png', alt: 'Alt', via: 'workers-ai' }) });
+  assert.equal(out, 'workers-ai');
+  assert.equal(st.saves[0].cover_id, 'media-1');
 });
 
 test('without a cache nothing is made, and a post that already has a cover is left alone', async () => {

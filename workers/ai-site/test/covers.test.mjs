@@ -62,7 +62,8 @@ test('makeCover uses the house illustration when it works', async () => {
 test('makeCover falls back to Workers AI when the house illustration fails', async () => {
   const env = { AI: { run: async (model, input) => {
     assert.equal(model, MODEL_IMAGE);
-    assert.equal(input.width, 768);
+    assert.equal(input.width, undefined);   // the model rejects width and height
+    assert.equal(input.steps, 8);
     return { image: PNG_B64 };
   } } };
   const out = await makeCover(env, { title: 'T' }, { ask: async () => { throw new Error('OpenAI 403'); } });

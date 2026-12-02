@@ -56,7 +56,8 @@ export async function makeCover(env, p, { ask = callAi } = {}) {
   } catch (e) {
     console.log('cover: house illustration failed, trying Workers AI:', String((e && e.message) || e).slice(0, 160));
   }
-  const out = await env.AI.run(MODEL_IMAGE, { prompt: coverPrompt(p.title, p.category), width: 768, height: 768, steps: 8 });
+  // The model takes a prompt and a step count only (it rejects width and height), so its default size is used.
+  const out = await env.AI.run(MODEL_IMAGE, { prompt: coverPrompt(p.title, p.category), steps: 8 });
   if (!out || !out.image) throw new Error('Workers AI returned no picture');
   const bytes = b64ToBytes(out.image);
   if (!bytes.byteLength || bytes.byteLength > MAX_BYTES) throw new Error('the picture is empty or too large');

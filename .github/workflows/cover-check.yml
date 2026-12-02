@@ -1,0 +1,64 @@
+name: Cover check (manual)
+# Manual: asks the house illustration (backend, OpenAI) and Workers AI (FLUX) once each, and prints only the status,
+# the size and the error text. Never prints a picture.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      API: https://worlddigital-ai-api-250920469327.us-central1.run.app
+      TOKEN: ${{ secrets.TOOLS_API_TOKEN }}
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: House illustration (backend, OpenAI)
+        run: |
+          code=$(curl -s -o img.json -w "%{http_code}" -X POST "$API/api/admin/blog/image" \
+            -H "x-internal-token: $TOKEN" -H "content-type: application/json" \
+            -d '{"title":"Enterprise SEO for hospitality brands","keyword":"SEO","idea":""}' --max-time 280)
+          echo "backend image: HTTP $code"
+          if [ "$code" = "200" ]; then
+            python3 -c "import json;d=json.load(open('img.json'));print('picture: base64 length', len(d.get('b64','')), 'model', d.get('model'))"
+          else
+            head -c 500 img.json; echo
+          fi
+      - name: Workers AI FLUX with width and height
+        run: |
+          code=$(curl -s -o flux1.json -w "%{http_code}" -X POST "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/ai/run/@cf/black-forest-labs/flux-1-schnell" \
+            -H "Authorization: Bearer $CF_TOKEN" -H "content-type: application/json" \
+            -d '{"prompt":"Flat vector illustration in navy and warm red, no text, plenty of empty space","steps":8,"width":768,"height":768}' --max-time 200)
+          echo "flux with size: HTTP $code"
+          python3 -c "
+          import json, base64
+          try:
+              d = json.load(open('flux1.json'))
+          except Exception as e:
+              print('not json:', e); raise SystemExit
+          if d.get('success'):
+              b = base64.b64decode(d['result']['image'])
+              print('picture bytes', len(b), 'starts', b[:4].hex())
+          else:
+              print('errors', json.dumps(d.get('errors'))[:500])
+          "
+      - name: Workers AI FLUX prompt and steps only
+        run: |
+          code=$(curl -s -o flux2.json -w "%{http_code}" -X POST "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/ai/run/@cf/black-forest-labs/flux-1-schnell" \
+            -H "Authorization: Bearer $CF_TOKEN" -H "content-type: application/json" \
+            -d '{"prompt":"Flat vector illustration in navy and warm red, no text, plenty of empty space","steps":8}' --max-time 200)
+          echo "flux default size: HTTP $code"
+          python3 -c "
+          import json, base64
+          try:
+              d = json.load(open('flux2.json'))
+          except Exception as e:
+              print('not json:', e); raise SystemExit
+          if d.get('success'):
+              b = base64.b64decode(d['result']['image'])
+              print('picture bytes', len(b), 'starts', b[:4].hex())
+          else:
+              print('errors', json.dumps(d.get('errors'))[:500])
+          "

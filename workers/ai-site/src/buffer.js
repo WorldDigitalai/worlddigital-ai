@@ -40,7 +40,7 @@ export function buildInputs(channels, { url, title, texts, imageUrl, videoUrl, m
     else if (svc === 'tiktok' && (vid || img)) out.push({ svc, input: { ...base(id), text: texts.tiktok, assets: vid || img,
       metadata: { tiktok: vid ? { title: title.slice(0, 90), isAiGenerated: true } : { title: title.slice(0, 90) } } } });
     else if (svc === 'youtube' && vid) out.push({ svc, input: { ...base(id), text: `${title}\n\nRead the full post: ${url}\n\n#Shorts #SmallBusiness #SEO`.slice(0, 4900),
-      assets: vid, metadata: { youtube: { title: `${title}`.slice(0, 90) + ' #Shorts', categoryId: '28', isAiGenerated: true } } } });
+      assets: vid, metadata: { youtube: { type: 'short', title: `${title}`.slice(0, 90) + ' #Shorts', categoryId: '28', isAiGenerated: true } } } });
   }
   return out;
 }

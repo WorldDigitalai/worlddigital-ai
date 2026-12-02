@@ -51,6 +51,7 @@ test('with a video: YouTube Short and TikTok video (sound is checked by the back
   assert.equal(by.youtube.assets[0].video.url, v);
   assert.equal(by.youtube.metadata.youtube.title, 'Local SEO guide #Shorts');
   assert.equal(by.youtube.metadata.youtube.categoryId, '28');
+  assert.equal(by.youtube.metadata.youtube.type, 'short');
   assert.ok(by.youtube.text.includes('https://worlddigital.ai/blog/a'));
   assert.equal(by.tiktok.assets[0].video.url, v);
   assert.equal(by.instagram.assets[0].image.url, 'https://worlddigital.ai/media/abc');

@@ -5,6 +5,7 @@ import { page, faqSchema, esc, SITE } from './layout.js';
 import { PAGES, REDIRECTS } from './pages.js';
 import { blogIndex, blogPost, feed, seedPosts } from './blog.js';
 import { withPostFixes } from './desc-fix.js';
+import { backfillCover, backfillRecentCovers, needsCover } from './covers.js';
 import { handleAdmin, sendEmail, sha256 } from './admin.js';
 import { ROBOTS, LLMS, LLMS_FULL, UPDATED } from './crawl-text.js';
 import { SOCIAL_UPDATED } from './social.js';
@@ -305,6 +306,9 @@ ${key ? `<script src="/ask.js" data-key="${key}" async></script>` : ''}`;
         if (kept?.redirect) return redirect(`/blog/${kept.redirect}`);
         return notFound(prod);
       }
+      // A recent post without a cover: make one in the background (at most once every 30 minutes per post).
+      if (needsCover(p)) ctx.waitUntil(backfillCover(env, st, p, { throttleMinutes: 30 })
+        .catch((e) => console.log('cover:', String((e && e.message) || e).slice(0, 160))));
       return html(blogPost(p, posts, { prod }), 200, 'public, max-age=0, s-maxage=60');
     }
     const media = /^\/media\/([a-f0-9]{20})(?:\.(?:mp4|jpg|png|webp))?$/.exec(path);
@@ -407,6 +411,7 @@ export default {
     if (env.PING_SEARCH === '1') ctx.waitUntil(pingNew(env));
     ctx.waitUntil(Promise.resolve(store(env).pruneHits()).catch((e) => console.log('prune hits', e.message)));
     ctx.waitUntil(store(env).autopilotTick().catch((e) => console.log('autopilot tick', e.message)));
+    ctx.waitUntil(backfillRecentCovers(env, store(env)).catch((e) => console.log('cover job:', String((e && e.message) || e).slice(0, 160))));
   },
 };
 

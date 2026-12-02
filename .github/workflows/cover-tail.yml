@@ -1,0 +1,56 @@
+name: Cover tail (manual)
+# Manual: listens to the live Worker's logs for about 4 minutes while visiting the blog post that has no cover,
+# and prints only the cover messages and errors (never request headers, cookies or addresses).
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - name: Tail, visit the post, summarise
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          POST=https://worlddigital.ai/blog/what-is-enterprise-seo-a-guide-for-large-hospitality-brands
+          nohup npx --yes wrangler@4.149.0 tail worlddigital-ai-site --format json > tail.jsonl 2> tail.err &
+          sleep 20
+          for i in 1 2 3 4 5 6 7 8; do
+            curl -s -o /dev/null -w "visit -> %{http_code}\n" "$POST"
+            sleep 25
+          done
+          curl -s "$POST" | grep -oE '"image":"[^"]*"' | head -1
+          pkill -f wrangler || true
+          sleep 2
+          echo "== tail stderr"; head -c 300 tail.err
+          echo "== lines captured: $(wc -l < tail.jsonl)"
+          python3 - <<'PY'
+          import json
+          def text(v):
+              if isinstance(v, dict): return str(v.get("message") or v.get("name") or v)[:400]
+              if isinstance(v, list): return " ".join(text(x) for x in v)[:400]
+              return str(v)[:400]
+          buf = open("tail.jsonl").read(); dec = json.JSONDecoder(); i = 0; n = 0; outcomes = {}; seen = {}
+          while i < len(buf):
+              while i < len(buf) and buf[i] in " \r\n\t": i += 1
+              if i >= len(buf): break
+              try: e, i = dec.raw_decode(buf, i)
+              except Exception: i += 1; continue
+              if not isinstance(e, dict): continue
+              n += 1
+              outcomes[str(e.get("outcome"))] = outcomes.get(str(e.get("outcome")), 0) + 1
+              msgs = [text(x) for x in e.get("exceptions") or []]
+              for x in e.get("logs") or []:
+                  t = text(x.get("message") if isinstance(x, dict) else x)
+                  if "cover" in t.lower() or "rror" in t or "xception" in t or "xceeded" in t:
+                      msgs.append(t)
+              for m in msgs:
+                  seen[m] = seen.get(m, 0) + 1
+          print("events parsed:", n, "outcomes:", outcomes)
+          for m, c in sorted(seen.items(), key=lambda kv: -kv[1])[:15]: print(f"{c}x | {m}")
+          if not seen: print("no cover messages captured (the cover may be throttled, or the job made no call)")
+          PY

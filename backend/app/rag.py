@@ -1815,9 +1815,13 @@ class Rag:
         system = ("You are a careful copy editor. Correct spelling, grammar, punctuation and minor sentence structure of the text. "
                   "Keep the meaning, facts, names, numbers, prices, URLs and tone exactly as written. Do not add, remove or invent information. "
                   "Do not add greetings, notes or quotation marks. Reply with the corrected text only.")
-        self._claude_budget_check()
-        out = "".join(services.claude_stream(self.s, system=system, user=text, model=FIX_MODEL, max_tokens=700, timeout=25,
-                                             feature="fix_grammar", on_usage=self._claude_spend)).strip()
+        try:
+            self._claude_budget_check()
+            out = "".join(services.claude_stream(self.s, system=system, user=text, model=FIX_MODEL, max_tokens=700, timeout=25,
+                                                 feature="fix_grammar", on_usage=self._claude_spend)).strip()
+        except Exception:  # noqa: BLE001  Claude is down, slow or at its cap: the same copy edit on the OpenAI model that answers visitors
+            out = "".join(services.openai_stream(self.s, system=system, user=text, max_tokens=700, temperature=0.2,
+                                                 timeout=25, feature="fix_grammar")).strip()
         if not out:
             raise ApiError("empty fix", 502, "Could not fix the grammar right now. Please try again.")
         if len(out) > 1500:

@@ -1,0 +1,90 @@
+name: AI providers restore and budget (manual)
+# Manual: puts the AI provider switches back to their normal state, in the normal answer order, and gives Cerebras a
+# new budget, through the tools API (the same calls the admin page makes). apply=false only shows the plan.
+# The Cerebras cap is a running total, so the new cap is what was spent so far plus the new dollars.
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "false = show the plan only; true = make the changes"
+        type: boolean
+        default: false
+      cerebras_new_usd:
+        description: "New Cerebras spend allowed from now on (US dollars)"
+        type: string
+        default: "10"
+permissions:
+  contents: read
+jobs:
+  providers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      API: https://worlddigital-ai-api-250920469327.us-central1.run.app
+      TOKEN: ${{ secrets.TOOLS_API_TOKEN }}
+      APPLY: ${{ inputs.apply }}
+      NEW_USD: ${{ inputs.cerebras_new_usd }}
+    steps:
+      - name: Read, plan, apply
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          API = os.environ["API"].rstrip("/")
+          TOKEN = os.environ["TOKEN"]
+          APPLY = os.environ.get("APPLY") == "true"
+          NEW_USD = float(os.environ.get("NEW_USD") or "10")
+
+          def call(method, path, body=None):
+              req = urllib.request.Request(API + path, method=method,
+                                           data=None if body is None else json.dumps(body).encode(),
+                                           headers={"x-internal-token": TOKEN, "content-type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      return json.loads(r.read().decode() or "{}")
+              except urllib.error.HTTPError as e:
+                  print(f"HTTP {e.code} on {method} {path}: {e.read().decode()[:300]}")
+                  sys.exit(1)
+
+          def show(title, st):
+              print(f"== {title}")
+              for p in st["providers"]:
+                  bits = ["ON " if p["on"] else "OFF", f"{p['id']:<8}"]
+                  if p.get("nocap"):
+                      bits.append(f"spent ${p['spent']:.2f}, no cap")
+                  elif p.get("cap") is not None:
+                      bits.append(f"spent ${p['spent']:.2f} of ${p['cap']:.2f}, left ${p['left']:.2f}")
+                  if p.get("tripped_until"):
+                      bits.append("PAUSED automatically")
+                  print("  " + "  ".join(bits))
+              print("  answer order:", " > ".join(st.get("order") or []))
+
+          state = call("GET", "/api/admin/rag/providers")
+          show("now", state)
+          ce = next(p for p in state["providers"] if p["id"] == "cerebras")
+          spent = float(ce.get("spent") or 0)
+          cap = round(spent + NEW_USD, 2)
+          want = {"cerebras": True, "claude": True, "openai": True, "groq": False, "bulk": True, "live": True, "archive": True}
+          now = {p["id"]: bool(p["on"]) for p in state["providers"]}
+          paused = [p["id"] for p in state["providers"] if p.get("tripped_until") and want.get(p["id"])]
+          order = ["cerebras", "claude", "openai"]
+          plan = [f"switch {k} {'ON' if v else 'OFF'}" for k, v in want.items() if now.get(k) != v]
+          plan += [f"clear the automatic pause on {k}" for k in paused if now.get(k) == want[k]]
+          if state.get("order") != order:
+              plan.append("answer order: cerebras > claude > openai")
+          plan.append(f"Cerebras cap ${cap:.2f} (spent so far ${spent:.2f} + ${NEW_USD:.2f} new)")
+          print("== plan")
+          for x in plan:
+              print("  -", x)
+          if not APPLY:
+              print("dry run: nothing was changed")
+              sys.exit(0)
+
+          for k, v in want.items():
+              if now.get(k) != v or (k in paused):
+                  call("POST", "/api/admin/rag/providers", {"provider": k, "on": v})
+          if state.get("order") != order:
+              call("POST", "/api/admin/rag/providers", {"action": "order", "order": order})
+          call("POST", "/api/admin/rag/providers", {"action": "caps", "caps": {"cerebras": cap}})
+          show("after", call("GET", "/api/admin/rag/providers"))
+          PY

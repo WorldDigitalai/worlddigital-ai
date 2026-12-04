@@ -618,8 +618,11 @@ class Rag:
             return c[1]
         try:
             docs = {d["_id"]: d for d in self.meta.find({"_id": {"$in": ["provider_switches", "provider_config", "provider_trips"]}})}
-        except Exception:  # noqa: BLE001  cannot read the settings: defaults (everything on) rather than stop answering
-            docs = {}
+        except Exception:  # noqa: BLE001
+            # Never enable paid generation or automatic jobs when control state is unknown.
+            # Do not cache this failure: the next request can recover immediately.
+            log.exception("Cannot read knowledge base provider controls")
+            return {"on": {p: False for p in SWITCHABLE}, "cfg": {}, "trips": {}}
         on = (docs.get("provider_switches") or {}).get("on") or {}
         st = {"on": {p: bool(on.get(p, SWITCH_DEFAULTS[p])) for p in SWITCHABLE}, "cfg": docs.get("provider_config") or {},
               "trips": {k: v for k, v in (docs.get("provider_trips") or {}).items() if k != "_id"}}

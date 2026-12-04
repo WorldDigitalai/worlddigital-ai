@@ -350,14 +350,14 @@ ${table(['Page', 'Times cited'], cited, 'No answers yet.', 2)}`;
     stat('Found in sitemap', n(ct.discovered)), stat('Website pages', n(ct.website_pages)), stat('Blog posts', n(ct.blog_posts)),
     stat('Chunks', n(ct.chunks != null ? ct.chunks : ai.chunks)), stat('Last successful sync', esc(fmt(sy.last_success) || 'never')),
     stat('Waiting to sync', n(sy.pending)), stat('Failed syncs (30 days)', n(sy.failed_30d)), stat('Embedding errors (30 days)', n(us.embed_errors))])}
-<p style="margin-top:14px"><button type="button" id="quick">Sync changed pages</button> <button type="button" id="full">Full rebuild (re-reads and re-embeds every page)</button> <span id="smsg" class="muted"></span></p>
+<p style="margin-top:14px"><button type="button" class="btn" id="quick">Sync changed pages</button> <button type="button" class="btn ghost" id="full">Full rebuild (re-reads and re-embeds every page)</button> <span id="smsg" class="muted"></span></p>
 ${errs ? `<details style="margin-top:8px"><summary>Errors in the last sync (${(sy.recent_errors || []).length})</summary><ul style="font-size:14px">${errs}</ul></details>` : ''}
 ${removed ? `<details style="margin-top:8px"><summary>Pages removed in the last 30 days (${(sy.removed_30d || []).length})</summary><ul style="font-size:14px">${removed}</ul></details>` : ''}</div>
 <div class="card" style="margin-top:14px"><h2 class="h" style="font-size:20px">Answer quality</h2>${ev ? grid([
     stat('Test questions passed', `${n(ev.passed)}/${n(ev.total)}`, `${ev.score}% · ${esc(fmt(ev.at))}`), stat('Right page found', pc(em.retrieval_hit_rate), `rank score ${em.mrr == null ? '–' : em.mrr}`),
     stat('Right page cited', pc(em.citation_accuracy)), stat('Answer correct', pc(em.answer_accuracy)),
     stat('Made-up answers', pc(em.unsupported_answer_rate), 'to questions the site does not cover'), stat('First words shown', ms(em.first_words_ms), `slowest 5%: ${ms(em.first_words_p95_ms)}`), stat('Full answer written', ms(em.avg_ms), `slowest 5%: ${ms(em.p95_ms)}`)]) : '<p class="muted">Not run yet.</p>'}
-<p style="margin-top:12px"><button type="button" id="evalb">Run quality test</button> <span id="emsg" class="muted"></span></p><div id="evout"></div></div>
+<p style="margin-top:12px"><button type="button" class="btn" id="evalb">Run quality test</button> <span id="emsg" class="muted"></span></p><div id="evout"></div></div>
 <div class="card" id="providers" style="margin-top:14px"><h2 class="h" style="font-size:20px">AI providers and controls</h2>
 <p class="muted" style="margin:0 0 8px">Turn a provider off to stop its Knowledge Base answer-generation calls. OpenAI search embeddings are separate. The others answer instead. At least one of Cerebras, Claude and OpenAI must stay on. Changes apply within a few seconds.</p>
 ${prov && prov.providers ? (() => {
@@ -376,7 +376,7 @@ ${prov && prov.providers ? (() => {
     const cap = (id, label, hint) => (caps[id] == null ? '' : `<label style="display:flex;align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap"><span style="width:170px">${label}</span><input type="number" min="0" max="1000" step="0.5" data-cap="${id}" data-orig="${Number(caps[id])}" value="${Number(caps[id])}" style="width:90px"><span class="muted" style="font-size:13px">${hint}</span></label>`);
     return ['cerebras', 'claude', 'openai', 'groq'].map((id) => by[id] && row(by[id])).join('') +
       `<h3 class="h" style="font-size:16px;margin-top:16px">Which provider answers first</h3><p class="muted" style="margin:0 0 4px;font-size:13px">Falls through the list when one fails, is off or has used its cap.</p><div id="ordl">${ord}</div>
-<h3 class="h" style="font-size:16px;margin-top:16px">Spending caps (US dollars)</h3>${cap('cerebras', 'Cerebras, in total', 'stops when spent')}${cap('openai', 'OpenAI, per day', 'resets each UTC day')}${cap('claude', 'Claude, in total', '0 = no limit')}${cap('groq', 'Groq, in total', 'trials only')}<p style="margin:6px 0 0"><button type="button" id="capsave">Save changed caps</button> <span class="muted" style="font-size:13px">only the boxes you edit are saved</span></p>
+<h3 class="h" style="font-size:16px;margin-top:16px">Spending caps (US dollars)</h3>${cap('cerebras', 'Cerebras, in total', 'stops when spent')}${cap('openai', 'OpenAI, per day', 'resets each UTC day')}${cap('claude', 'Claude, in total', '0 = no limit')}${cap('groq', 'Groq, in total', 'trials only')}<p style="margin:6px 0 0"><button type="button" class="btn" id="capsave">Save changed caps</button> <span class="muted" style="font-size:13px">only the boxes you edit are saved</span></p>
 <h3 class="h" style="font-size:16px;margin-top:16px">Automatic work and answers</h3>` + ['bulk', 'live', 'archive'].map((id) => by[id] && row(by[id])).join('');
   })() : '<p class="muted">Could not load the switches.</p>'}
 <p id="provmsg" class="muted" style="margin:8px 0 0"></p></div>

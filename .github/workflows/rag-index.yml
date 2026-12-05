@@ -73,7 +73,7 @@ jobs:
           PY
       - name: Short-lived Claude token (only for claude-* trial models)
         if: startsWith(inputs.answer_model, 'claude-') && env.HAS_CLAUDE_KEY != 'true'
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const jwt = await core.getIDToken('https://api.anthropic.com');

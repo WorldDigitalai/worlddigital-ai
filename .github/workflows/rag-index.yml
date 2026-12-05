@@ -124,6 +124,8 @@ jobs:
             echo "::notice title=Ready answers prepared::HTTP $wc $(head -c 300 warm.json)"
           fi
           code=$(curl -s -o ev.json -w "%{http_code}" -X POST "$API/api/admin/rag/eval" -H "x-internal-token: $TOKEN" -H "x-claude-token: $CT" -H "content-type: application/json" -d "{\"model\": \"${{ inputs.answer_model }}\", \"tier\": \"${{ inputs.answer_tier }}\", \"limit\": \"${{ inputs.eval_limit }}\", \"retrieval\": \"${{ inputs.answer_retrieval }}\"}" --max-time 290)
+          # 429 = today's test budget is already spent (the owner's own quality test uses it): skip, do not fail the job
+          [ "$code" = "429" ] && { echo "::notice title=Quality test skipped::today's test budget is used up (HTTP 429); it runs again tomorrow"; exit 0; }
           [ "$code" = "200" ] || { echo "::error::eval returned $code: $(head -c 300 ev.json)"; exit 1; }
           python3 - <<'PY'
           import json

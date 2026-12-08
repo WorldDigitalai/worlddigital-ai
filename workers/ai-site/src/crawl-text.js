@@ -59,7 +59,7 @@ Software: SEO & AI visibility report (free), keyword research ($9.99 one-time), 
 
 Add-on services: SEO and AI search visibility (SEO, AI SEO, AEO, GEO), technical, national and local SEO, Google Business Profile, keyword research, content marketing, Google Ads and PPC management, website design and management, analytics and reporting (GA4, Search Console).
 
-Pricing: the SEO & AI Search Visibility plan is $199.99 per month, tax included, with SEO, AI SEO, AEO and GEO included, no long-term contract and cancel anytime. Google Ads management and website projects are quoted after a short conversation.
+Pricing: the SEO & AI Search Visibility plan is $199.99 per month, tax included, with SEO, AI SEO, AEO and GEO included, no long-term contract, and one month's notice to cancel. Google Ads management and website projects are quoted after a short conversation.
 
 Contact: support@worlddigital.ai · Phone: (832) 834-0680 · Contact form: https://worlddigital.ai/contact · Google Business Profile: WorldDigital.ai Corporation LLC (Marketing agency), rated 5.0 on Google.
 
@@ -137,7 +137,7 @@ SMBs, SMEs and enterprises across the United States and Canada: owner-led local 
 
 ## Services
 ### SEO & AI Search Visibility ($199.99/month)
-SEO, AI SEO, AEO and GEO in one flat plan, tax included, no contract, cancel anytime.
+SEO, AI SEO, AEO and GEO in one flat plan, tax included, no long-term contract, one month's notice to cancel.
 - Keyword and search-intent research
 - On-page and technical SEO fixes
 - Content optimization to rank on Google

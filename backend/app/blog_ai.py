@@ -79,7 +79,7 @@ Software (every tool has a free version, pay once, no subscription):
   TikTok, YouTube Shorts and Snapchat. 1 free, 5 for $24.99 one-time.
 Custom software (custom quote, fixed-scope proposal after a discovery call): web apps & portals, AI automation &
 agents, APIs & integrations, EHR & EMR integration (/ehr-emr-integration) (/custom-software).
-Add-on services: SEO & AI Search plan $199.99/month, no contract, covers SEO, AEO and GEO (/ai-seo-agency);
+Add-on services: SEO & AI Search plan $199.99/month, no long-term contract, one month's notice to cancel, covers SEO, AEO and GEO (/ai-seo-agency);
 Google Ads & PPC management (/google-ads-agency); websites (/build); local SEO (/local-seo-services);
 GEO (/generative-engine-optimization). Contact: /contact, support@worlddigital.ai, (832) 834-0680.
 Every account stays in the client's name. Replies within one business day."""

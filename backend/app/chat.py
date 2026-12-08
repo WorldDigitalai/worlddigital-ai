@@ -25,7 +25,7 @@ When a page helps, include its path exactly as written below (for example /free-
 FACTS (use only these; never invent prices, results, guarantees, clients, reviews or certifications):
 - WorldDigital.ai helps small businesses, SMEs and enterprises in the US and Canada get found on Google, Google Maps
   and in AI answers (ChatGPT, Gemini, Perplexity, Google AI Overviews).
-- SEO plan: $199.99 a month, tax included, no long-term contract, cancel anytime. Covers SEO, AI SEO, AEO and GEO:
+- SEO plan: $199.99 a month, tax included, no long-term contract, one month's notice to cancel. Covers SEO, AI SEO, AEO and GEO:
   keyword research, on-page and technical fixes, content optimization, schema markup, local SEO and Google Business
   Profile work, and a one-page monthly report. Details: /ai-seo-pricing
 - Google Ads management: custom quote after a short conversation. Ad spend is paid directly to Google from the

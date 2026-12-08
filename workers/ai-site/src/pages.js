@@ -50,7 +50,7 @@ ${items.map(([q, a], i) => `<details${i ? '' : ' open'}><summary>${esc(q)}</summ
 
 const LOCAL_FAQ = faq('Local SEO questions', [
   ['What are local SEO services?', 'Local SEO services improve how a business shows up when people nearby search for what it sells: the Google Maps “local pack”, “near me” searches, Apple Maps, Bing Places and AI assistants. The work covers your Google Business Profile, location and service pages, consistent listings, reviews and local schema.'],
-  ['How much do local SEO services cost?', 'Local SEO is included in our SEO &amp; AI Search Visibility plan at $199.99 a month, with no contract. Brands with many locations are quoted per location on the <a href="/enterprise">multi-location page</a>.'],
+  ['How much do local SEO services cost?', 'Local SEO is included in our SEO &amp; AI Search Visibility plan at $199.99 a month, with no long-term contract. Brands with many locations are quoted per location on the <a href="/enterprise">multi-location page</a>.'],
   ['How long does local SEO take?', 'Google Business Profile and listing fixes can show results within a few weeks. Competitive “service + city” rankings usually build over three to six months.'],
   ['Do I need a storefront?', 'No. Service-area businesses that travel to customers can rank in local results too. We set up the profile as a service-area business and build pages for the areas you cover.'],
   ['Does local SEO help with ChatGPT and AI answers?', 'Yes. AI assistants lean on the same signals: consistent business details, reviews and clear pages about what you do and where. See our <a href="/generative-engine-optimization">generative engine optimization</a> work.'],
@@ -63,7 +63,7 @@ const GEO_FAQ = faq('GEO questions', [
   ['Can you guarantee ChatGPT will recommend my business?', 'No one can guarantee what an AI model says. What we can do is fix the reasons it skips you today and track mentions and citations over time, so you can see progress.'],
   ['How do you measure GEO?', 'We run a fixed set of buyer questions through AI assistants each month and record whether you are mentioned or cited, which competitors are, and which sources the answers rely on.'],
   ['What is llms.txt?', 'llms.txt is a plain-text file at the root of a website that summarizes the business and lists its key pages for AI tools. We write and maintain it as part of GEO.'],
-  ['How much do GEO services cost?', 'GEO is included in the SEO &amp; AI Search Visibility plan at $199.99 a month, together with SEO, AI SEO and AEO. No contract.'],
+  ['How much do GEO services cost?', 'GEO is included in the SEO &amp; AI Search Visibility plan at $199.99 a month, together with SEO, AI SEO and AEO. No long-term contract.'],
 ]);
 
 const CUSTOM_FAQ = faq('Custom software questions', [
@@ -80,7 +80,7 @@ const TOOLS_FAQ = faq('Tool questions', [
   ['How much do the paid versions cost?', 'All 10 keywords cost $9.99 and a pack of 5 ads or posts costs $24.99. Both are one-time payments through Stripe, with no subscription.'],
   ['How many free tries do I get?', 'Two free previews per website for each tool. If you run the same website with the same settings again, we show you the result you already have. After the second preview, we offer the full version.'],
   ['What formats do I get?', 'Paid results download as PDF, Excel or Word, and we also email them to you.'],
-  ['What if I want you to do the work?', 'The <a href="/ai-seo-agency">SEO &amp; AI Search Visibility plan</a> is $199.99 a month with no contract and includes keyword research, content and fixes done for you.'],
+  ['What if I want you to do the work?', 'The <a href="/ai-seo-agency">SEO &amp; AI Search Visibility plan</a> is $199.99 a month with no long-term contract and includes keyword research, content and fixes done for you.'],
 ]);
 const TOOLS_BODY = `<section style="background:#fff;border-bottom:1px solid #DCE5EF"><div class="wrap" style="padding-top:64px;padding-bottom:56px">
 <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> / Products</nav>
@@ -99,7 +99,7 @@ const TOOLS_BODY = `<section style="background:#fff;border-bottom:1px solid #DCE
 <tr><th scope="row"><a href="/free-seo-report">SEO &amp; AI visibility report</a></th><td>Full report</td><td>Free</td></tr>
 <tr><th scope="row"><a href="/services/keyword-research">Keyword research</a></th><td>Top 3 keywords</td><td>All 10 for $9.99, one time</td></tr>
 <tr><th scope="row"><a href="/services/content-marketing">Content pack</a></th><td>1 ad or post</td><td>5 for $24.99, one time</td></tr>
-<tr><th scope="row"><a href="/ai-seo-agency">SEO &amp; AI Search Visibility plan</a></th><td>Free consultation</td><td>$199.99 a month, no contract</td></tr>
+<tr><th scope="row"><a href="/ai-seo-agency">SEO &amp; AI Search Visibility plan</a></th><td>Free consultation</td><td>$199.99 a month, no long-term contract</td></tr>
 </tbody></table></div>
 </div></section>
 ${TOOLS_FAQ.html}`;

@@ -2,7 +2,7 @@
 // Same format as worlddigital.us, written for the company. Social-platform pages are left out on purpose
 // (they come back later as the Social & Email Autopilot service).
 
-export const UPDATED = '2026-10-28';
+export const UPDATED = '2026-12-09';
 const SITE = 'https://worlddigital.ai';
 
 // One group only: crawlers that find a group naming them ignore the "*" group,
@@ -186,6 +186,16 @@ A: Google Business Profile and on-page fixes can show results within weeks; comp
 
 Q: How do we get started?
 A: Start free with any tool at https://worlddigital.ai/tools, send a message through https://worlddigital.ai/contact, or email support@worlddigital.ai.
+
+## More pages
+- About: ${SITE}/about — the company, its Houston and Murfreesboro hubs, and the founder
+- Reviews: ${SITE}/testimonials — client reviews, a BBB A+ rating and a 5.0 Google rating
+- Blog: ${SITE}/blog — guides on SEO, AI search and Google Ads
+- Help center: ${SITE}/help — answers on plans, billing, cancelling, results and reporting
+- Careers: ${SITE}/career — remote-friendly software, AI and digital marketing roles
+- Privacy policy: ${SITE}/privacy-policy
+- Terms and conditions: ${SITE}/terms-and-conditions
+- Cookies policy: ${SITE}/cookies-policy
 
 ## Coming soon
 Social & Email Autopilot: weekly AI-drafted social posts the client approves before they publish, plus email from the client's own domain.

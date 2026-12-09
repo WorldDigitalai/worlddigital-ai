@@ -24,7 +24,7 @@ WorldDigital AI provides an AI-powered digital marketing automation platform tha
 - You authorize us to charge your payment method on a recurring basis.
 - Prices may be updated with 30 days' notice for existing subscribers.
 - Subscription fees are non-refundable except as required by applicable law.
-- The SEO & AI Search Visibility plan ($199.99 a month, tax included) has no long-term contract. Cancelling takes one month's notice, and you pay for one additional month. Send notice to support@worlddigital.ai.
+- The SEO & AI Search Visibility plan ($199.99 a month, tax included) is billed monthly and has no long-term contract. Cancelling takes one month's notice, and you pay for one additional month. Send notice to support@worlddigital.ai.
 - Cancelling stops all future charges.
 - Custom projects follow the written proposal agreed for them.
 

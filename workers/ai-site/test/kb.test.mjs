@@ -55,7 +55,9 @@ test('public tools proxy refuses encoded paths and billing in any form', async (
   const orig = globalThis.fetch;
   globalThis.fetch = async (u) => { seen.push(String(u)); return new Response('{}', { headers: { 'content-type': 'application/json' } }); };
   try {
-    for (const p of ['/api/tools/%62illing', '/api/tools/%62illing/invoice', '/api/tools/billing', '/api/tools//billing/run', '/api/tools/BILLING', '/api/tools/bill%69ng']) {
+    for (const p of ['/api/tools/%62illing', '/api/tools/%62illing/invoice', '/api/tools/billing', '/api/tools//billing/run', '/api/tools/BILLING', '/api/tools/bill%69ng',
+      // only the routes the site's pages use are forwarded: the paid site audit and unknown routes never are
+      '/api/tools/site-audit', '/api/tools/site-audit?fresh=1', '/api/tools/anything-new', '/api/tools/chat/x', '/api/tools/']) {
       const r = await toolsProxy(new Request('https://worlddigital.ai' + p), env, new URL('https://worlddigital.ai' + p));
       assert.ok([400, 404].includes(r.status), p);
     }
@@ -77,7 +79,8 @@ test('tool previews need the human check before reaching the backend', async () 
   const { toolsProxy } = await import('../src/tools-proxy.js');
   const seen = [];
   const orig = globalThis.fetch;
-  globalThis.fetch = async (u) => { seen.push(String(u)); return new Response('{}', { headers: { 'content-type': 'application/json' } }); };
+  const human = [];
+  globalThis.fetch = async (u, init) => { seen.push(String(u)); human.push(init.headers.get('x-wd-human')); return new Response('{}', { headers: { 'content-type': 'application/json' } }); };
   const env = (ok) => ({ TOOLS_API_URL: 'https://api.invalid', TOOLS_API_TOKEN: 't', TS_REQUIRED: '1',
     REPORT: { fetch: async (_u, init) => new Response(JSON.stringify({ ok: ok && JSON.parse(init.body).token === 'good' })) } });
   const post = (e, body, p = '/api/tools/keywords/preview') => toolsProxy(new Request('https://worlddigital.ai' + p, { method: 'POST', body: JSON.stringify(body) }), e, new URL('https://worlddigital.ai' + p));
@@ -89,6 +92,7 @@ test('tool previews need the human check before reaching the backend', async () 
     assert.equal((await post(env(true), { url: 'a.com', turnstile: 'good' })).status, 200);
     assert.equal((await post(env(true), { id: 'x' }, '/api/tools/checkout')).status, 200); // other tool calls are not gated
     assert.equal(seen.length, 2);
+    assert.deepEqual(human, ['1', null], 'the backend is told the token was checked (it works only once)');
   } finally { globalThis.fetch = orig; }
 });
 

@@ -184,8 +184,11 @@ def _preview(request: Request, body: dict, kind: str):
         if cached:
             return json_ok(public_preview(cached))
 
-    verify_turnstile(s, body.get("turnstile"), client_ip(request))
-    if not test_site and not st.hit(client_ip(request), s.preview_daily_limit):
+    if request.headers.get("x-wd-human") != "1":  # the site's proxy already checked it, and a token works only once
+        verify_turnstile(s, body.get("turnstile"), client_ip(request))
+    # The daily limit per visitor applies to our own test domains too (they skip only the per-website count above):
+    # the list is public, and every new preview spends DataForSEO or OpenAI credit.
+    if not st.hit(client_ip(request), s.preview_daily_limit):
         raise ApiError("rate limited", 429, f"You've reached today's limit of {s.preview_daily_limit} free previews. "
                                             "Come back tomorrow, or unlock a report you've already previewed.")
 
@@ -416,7 +419,7 @@ async def blog_video_make(request: Request):
                                            cover_url=str(b.get("cover_url") or "")[:300]))
 
 
-# ── Site audit (our own domains only) ───────────────────────────────────────
+# ── Site audit (our own domains only; admin route: each run spends DataForSEO credit) ──────────
 
 def _run_audit(domain: str) -> None:
     from . import audit
@@ -429,7 +432,7 @@ def _run_audit(domain: str) -> None:
         st.db["tool_audit"].update_one({"_id": domain}, {"$set": {"state": "error", "error": str(e)[:500], "finished": now()}})
 
 
-@app.get("/api/tools/site-audit", dependencies=[Depends(guard)])
+@app.get("/api/admin/site-audit", dependencies=[Depends(guard)])   # /api/admin/*: never reachable from the public proxy
 def site_audit(background: BackgroundTasks, domain: str = "worlddigital.ai", fresh: int = 0):
     s, st = settings(), store()
     domain = domain.lower().removeprefix("www.")
@@ -484,7 +487,7 @@ def rag() -> Rag:
 
 
 def _rag_call(fn):
-    """Internal, token-guarded endpoints: report the cause of unexpected errors."""
+    """Admin and internal endpoints (the owner's tools): report the cause of unexpected errors."""
     try:
         return fn()
     except ApiError:
@@ -492,6 +495,18 @@ def _rag_call(fn):
     except Exception as e:  # noqa: BLE001
         log.exception("rag error")
         raise ApiError(f"rag {type(e).__name__}: {e}", 500, f"Knowledge base error: {type(e).__name__}: {str(e)[:300]}") from e
+
+
+def _rag_public(fn):
+    """Endpoints whose answers the site relays to visitors (search, answers, the Ask AI widget, chat): the cause of an
+    unexpected error is logged, never shown (exception text can name hosts, addresses or a provider's reply)."""
+    try:
+        return fn()
+    except ApiError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        log.exception("rag error (public endpoint)")
+        raise ApiError(f"rag {type(e).__name__}: {e}", 500, "The knowledge base is busy right now. Please try again in a minute.") from e
 
 
 def _rag_facts(query: str, k: int = 5, chars: int = 900):
@@ -733,7 +748,7 @@ async def rag_site_search(request: Request):
     q = _rag_query(b)[:200]
     ip = client_ip(request)
     semantic = store().hit("search:" + ip, s.rag_search_daily_limit) and store().hit("search:all", s.rag_search_daily_total)
-    return json_ok(await run_in_threadpool(_rag_call, lambda: rag().site_search(q, semantic=semantic)))
+    return json_ok(await run_in_threadpool(_rag_public, lambda: rag().site_search(q, semantic=semantic)))
 
 
 def _answer_events(request: Request, q: str, sources: list[str], channel: str, filters: dict | None = None):
@@ -792,7 +807,7 @@ async def rag_api_answer_prepare(request: Request):
         return json_ok({"prepared": False})
     if not store().hit("ragprep:" + client_ip(request), s.rag_prepare_daily_limit) or not store().hit("ragprep:all", s.rag_prepare_daily_total):
         return json_ok({"prepared": False, "limit": True})
-    a = await run_in_threadpool(_rag_call, lambda: rag().answer(q, public=True))
+    a = await run_in_threadpool(_rag_public, lambda: rag().answer(q, public=True))
     return json_ok({"prepared": True, "cached": bool(a.get("cached"))})
 
 
@@ -802,7 +817,7 @@ async def rag_api_answer_prepare(request: Request):
 async def rag_embed_answer(request: Request):
     s = settings()
     b = await body_of(request)
-    t = await run_in_threadpool(_rag_call, lambda: rag().tenant_by_key(b.get("key"), str(b.get("origin") or "")))
+    t = await run_in_threadpool(_rag_public, lambda: rag().tenant_by_key(b.get("key"), str(b.get("origin") or "")))
     q = _rag_query(b)
     ip = client_ip(request)
     if not store().hit(f"emb:{t['_id']}:{ip}", s.rag_api_daily_limit) or not store().hit(f"emb:{t['_id']}:all", s.rag_api_daily_total):
@@ -813,7 +828,7 @@ async def rag_embed_answer(request: Request):
 @app.post("/api/rag/embed/info", dependencies=[Depends(guard)])
 async def rag_embed_info(request: Request):
     b = await body_of(request)
-    t = await run_in_threadpool(_rag_call, lambda: rag().tenant_by_key(b.get("key"), str(b.get("origin") or "")))
+    t = await run_in_threadpool(_rag_public, lambda: rag().tenant_by_key(b.get("key"), str(b.get("origin") or "")))
     return json_ok({"name": t["name"]})
 
 
@@ -823,7 +838,7 @@ async def rag_feedback(request: Request):
     b = await body_of(request)
     if not store().hit("fb:" + client_ip(request), 200):
         raise ApiError("rate limited", 429, "Too many ratings today.")
-    return json_ok(await run_in_threadpool(_rag_call, lambda: rag().feedback(str(b.get("id") or ""), str(b.get("vote") or ""))))
+    return json_ok(await run_in_threadpool(_rag_public, lambda: rag().feedback(str(b.get("id") or ""), str(b.get("vote") or ""))))
 
 
 @app.post("/api/rag/handoff", dependencies=[Depends(guard)])
@@ -837,7 +852,7 @@ async def rag_handoff(request: Request):
         r = rag()
         source = f"tenant:{r.tenant_by_key(b.get('key'), str(b.get('origin') or ''))['_id']}" if b.get("key") else "ai"
         return r.handoff(b.get("email"), b.get("question"), str(b.get("id") or ""), source, b.get("name") or "")
-    return json_ok(await run_in_threadpool(_rag_call, save))
+    return json_ok(await run_in_threadpool(_rag_public, save))
 
 
 @app.post("/api/rag/answer", dependencies=[Depends(guard)])
@@ -849,7 +864,7 @@ async def rag_api_answer(request: Request):
     ip = client_ip(request)
     if not store().hit("rag:" + ip, s.rag_api_daily_limit) or not store().hit("rag:all", s.rag_api_daily_total):
         raise ApiError("rate limited", 429, "Daily question limit reached. Please try again tomorrow, or see https://worlddigital.ai/contact.")
-    out = await run_in_threadpool(_rag_call, lambda: rag().answer(q, 6, ["ai"], public=True, **_rag_filters(b)))
+    out = await run_in_threadpool(_rag_public, lambda: rag().answer(q, 6, ["ai"], public=True, **_rag_filters(b)))
     out.pop("ms", None); out.pop("first_ms", None)
     if request.headers.get("x-wd-test") != "1":
         out["id"] = await run_in_threadpool(lambda: rag().log_question(q, out["answer"], out["covered"],
@@ -872,7 +887,7 @@ async def chat_reply(request: Request):
         # The chat writes its reply with OpenAI alone. When that call fails (key, quota, model access, outage) answer from the
         # site's own provider chain instead (Cerebras, Claude, OpenAI in the admin's order, with their switches and caps).
         log.warning("chat: OpenAI reply failed (%s); answering from the knowledge base chain", str(e)[:200])
-        out = await run_in_threadpool(_rag_call, lambda: rag().answer(messages[-1]["content"], 6, ["ai"], public=True))
+        out = await run_in_threadpool(_rag_public, lambda: rag().answer(messages[-1]["content"], 6, ["ai"], public=True))
         text, covered = str(out.get("answer") or "").strip()[:1200], bool(out.get("covered", True))
         if not text:
             raise

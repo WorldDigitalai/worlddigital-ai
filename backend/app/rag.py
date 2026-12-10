@@ -296,10 +296,21 @@ def _get(url: str, md: bool = False) -> str:
     return r.text
 
 
-def robots_rules(base: str) -> list[re.Pattern]:
+def _get_public(url: str, md: bool = False) -> str:
+    """For customer sites (untrusted): read like their pages are, through _fetch_page (public addresses only, every
+    redirect checked, size-capped), so a customer's robots.txt or sitemap cannot point us at an internal address."""
+    r = _fetch_page(url)
+    if r is None:
+        raise ApiError(f"not readable or not a public address: {url}", 400, "That address can't be read.")
+    if r.status_code >= 400:
+        raise ApiError(f"{url}: HTTP {r.status_code}", 400, "That address can't be read.")
+    return r.text
+
+
+def robots_rules(base: str, get=_get) -> list[re.Pattern]:
     """Disallow rules that apply to us (User-agent: * or WorldDigitalRAG). No robots.txt: nothing disallowed."""
     try:
-        txt = _get(f"{base}/robots.txt")
+        txt = get(f"{base}/robots.txt")
     except Exception:  # noqa: BLE001
         return []
     rules, agents, in_rules = [], [], False
@@ -370,14 +381,14 @@ def _as_md(raw: str, url: str) -> str:
     return html_to_md(raw, url) if re.search(r"(?i)<(html|body|main|div|p)[\s>]", raw[:5000]) else raw
 
 
-def site_pages(base: str) -> list[str]:
-    xml = _get(f"{base}/sitemap.xml")
+def site_pages(base: str, get=_get) -> list[str]:
+    xml = get(f"{base}/sitemap.xml")
     urls = [u.strip() for u in re.findall(r"<loc>([^<]+)</loc>", xml)]
     if "<sitemapindex" in xml:  # sitemap index: read the child sitemaps
         out = []
         for sm in urls[:10]:
             try:
-                out += [u.strip() for u in re.findall(r"<loc>([^<]+)</loc>", _get(sm))]
+                out += [u.strip() for u in re.findall(r"<loc>([^<]+)</loc>", get(sm))]
             except Exception:  # noqa: BLE001
                 pass
         urls = out
@@ -1121,10 +1132,10 @@ class Rag:
         src = f"tenant:{tid}"
         stats = self._new_stats()
         try:
-            urls = site_pages(base)[:MAX_TENANT_PAGES]
+            urls = site_pages(base, get=_get_public)[:MAX_TENANT_PAGES]
         except Exception:  # noqa: BLE001  no sitemap: index the home page only
             urls = [base + "/"]
-        rules = robots_rules(base)
+        rules = robots_rules(base, get=_get_public)
         seen = set()
         for url in urls:
             if not robots_allowed(url, rules):

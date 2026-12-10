@@ -2,6 +2,8 @@ import { humanOk } from './human.js';
 // Forwards /api/tools/* to the Python tools API (backend/, deployed on Cloud Run).
 // vars: TOOLS_API_URL (e.g. https://worlddigital-ai-api-xxxx.run.app)   secret: TOOLS_API_TOKEN
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+// The tools widget (tools-src/widget-client.js), the chat panel (chat.js) and uptime checks (health).
+export const PUBLIC_TOOL_ROUTES = /^\/api\/tools\/(keywords\/preview|content\/preview|job|checkout|order|download|chat|health)$/;
 
 export async function toolsProxy(req, env, url) {
   if (!env.TOOLS_API_URL) {
@@ -11,7 +13,9 @@ export async function toolsProxy(req, env, url) {
   // Billing is never reachable from the browser: only the site's own form handler, the admin and the cron call it.
   // No tool route uses encoded characters; refusing them stops encoded paths (e.g. %62illing) slipping past the checks below.
   if (url.pathname.includes('%')) return new Response(JSON.stringify({ error: 'Bad request' }), { status: 400, headers: JSON_HEADERS });
-  if (/^\/api\/tools\/+billing/i.test(url.pathname)) return new Response(JSON.stringify({ error: 'Not found' }), { status: 404, headers: JSON_HEADERS });
+  // Only the routes the site's own pages call are forwarded (an allowlist, so a new backend route under /api/tools/
+  // is never public by accident: e.g. billing, or anything that spends paid API credit).
+  if (!PUBLIC_TOOL_ROUTES.test(url.pathname)) return new Response(JSON.stringify({ error: 'Not found' }), { status: 404, headers: JSON_HEADERS });
   const headers = new Headers({
     'x-internal-token': env.TOOLS_API_TOKEN || '',
     'x-wd-public': '1', // marks requests that came through this public proxy (the health check then hides its details)
@@ -29,6 +33,8 @@ export async function toolsProxy(req, env, url) {
       if (!(await humanOk(env, tok, req.headers.get('CF-Connecting-IP') || ''))) {
         return new Response(JSON.stringify({ error: 'Please complete the quick human check and try again.' }), { status: 403, headers: JSON_HEADERS });
       }
+      // Checked here: a Turnstile token works once, so the backend must not send it to Cloudflare again.
+      if (env.TS_REQUIRED === '1') headers.set('x-wd-human', '1');
     }
   }
   try {

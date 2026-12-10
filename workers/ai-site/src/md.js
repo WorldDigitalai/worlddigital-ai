@@ -13,6 +13,9 @@ export function mdToHtml(src, opts) {
     return '';
   }
   function slugify(s) { return s.toLowerCase().replace(/<[^>]+>/g, '').replace(/&[a-z]+;/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80); }
+  // Heading ids are unique on the page (two "## Example" headings: example, example-2) and never empty.
+  var ids = Object.create(null);
+  function headingId(txt) { var base = slugify(txt) || 'section', id = base, n = 1; while (ids[id]) id = base + '-' + (++n); ids[id] = 1; return id; }
   function inline(s) {
     var out = esc(s);
     var codes = [];
@@ -37,7 +40,7 @@ export function mdToHtml(src, opts) {
     var t = line.trim();
     if (!t) { flush(); i++; continue; }
     var h = /^(#{2,4})\s+(.+)$/.exec(t);
-    if (h) { flush(); var lvl = h[1].length, txt = inline(h[2].replace(/\s+#+$/, '')); near = txt.replace(/<[^>]+>/g, ''); html.push('<h' + lvl + ' id="' + slugify(txt) + '">' + txt + '</h' + lvl + '>'); i++; continue; }
+    if (h) { flush(); var lvl = h[1].length, txt = inline(h[2].replace(/\s+#+$/, '')); near = txt.replace(/<[^>]+>/g, ''); html.push('<h' + lvl + ' id="' + headingId(txt) + '">' + txt + '</h' + lvl + '>'); i++; continue; }
     if (/^#\s+/.test(t)) { flush(); html.push('<h2>' + inline(t.replace(/^#\s+/, '')) + '</h2>'); i++; continue; }
     if (/^(-{3,}|\*{3,})$/.test(t)) { flush(); html.push('<hr>'); i++; continue; }
     if (/^>\s?/.test(t)) {

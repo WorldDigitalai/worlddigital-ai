@@ -15,6 +15,7 @@ jobs:
     env:
       TOKEN: ${{ secrets.TOOLS_API_TOKEN }}
       PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE || secrets.TOOLS_API_TOKEN }}
+      HAS_OWN_KEY: ${{ secrets.BACKUP_PASSPHRASE != '' }}
       API: https://worlddigital-ai-api-250920469327.us-central1.run.app
       SITE: https://worlddigital.ai
     steps:
@@ -27,6 +28,7 @@ jobs:
           [ "$code" = "200" ] || { echo "::error::site export returned $code: $(head -c 300 site.json)"; exit 1; }
       - name: Encrypt, decrypt and compare
         run: |
+          [ "$HAS_OWN_KEY" = "true" ] || echo "::warning title=Backup key::BACKUP_PASSPHRASE is not set: backups are encrypted with TOOLS_API_TOKEN (see backup.yml)."
           cd drill
           tar czf backup.tar.gz mongo.json site.json
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in backup.tar.gz -out backup.tar.gz.enc -pass env:PASSPHRASE

@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --local --port 8791",
-    "test": "node --import ./test/text-loader.mjs --test test/*.test.mjs"
+    "test": "node --import ./test/text-loader.mjs --test test/*.test.mjs",
+    "page-dates": "node --import ./test/text-loader.mjs scripts/page-dates.mjs"
   }
 }

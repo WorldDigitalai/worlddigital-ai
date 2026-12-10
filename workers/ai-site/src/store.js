@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, type TEXT NOT NULL, bytes
 CREATE TABLE IF NOT EXISTS login_tokens (hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, data TEXT NOT NULL, ip_hash TEXT, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS leads_ip ON leads(kind, ip_hash, created_at);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hits (ts INTEGER NOT NULL, path TEXT NOT NULL, ref TEXT, channel TEXT, country TEXT, device TEXT, browser TEXT, vid TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS hits_ts ON hits(ts);
@@ -59,15 +60,24 @@ CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT 
 const nowIso = () => new Date().toISOString();
 const rows = (cur) => cur.toArray();
 const one = (cur) => { const r = cur.toArray(); return r.length ? r[0] : null; };
+// A statement that changes the posts table (see the constructor and listPosts).
+const POSTS_WRITE = /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP)\b[^;]*?\bposts\b/i;
+const POSTS_MEMO_MS = 10 * 60e3;
 
 export class Store extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.sql = ctx.storage.sql;
+    // Every statement that writes the posts table also drops the in-memory post list (see listPosts).
+    const raw = ctx.storage.sql;
+    this.sql = { exec: (q, ...v) => { if (POSTS_WRITE.test(q)) this._postRows = null; return raw.exec(q, ...v); } };
     ctx.blockConcurrencyWhile(async () => {
       for (const s of SCHEMA.split(';')) if (s.trim()) this.sql.exec(s);
       // Merged blog topics: "AI & Marketing" is now "AI Marketing" (one topic page instead of two competing ones).
-      this.sql.exec(`UPDATE posts SET category = 'AI Marketing' WHERE category = 'AI & Marketing'`);
+      // Once only: as a full scan it cost a read of every post each time the store started. savePost keeps new posts right.
+      if (!one(this.sql.exec(`SELECT v FROM kv WHERE k = 'topic_ai_marketing_v1'`))) {
+        this.sql.exec(`UPDATE posts SET category = 'AI Marketing' WHERE category = 'AI & Marketing'`);
+        this.sql.exec(`INSERT INTO kv (k,v) VALUES ('topic_ai_marketing_v1', ?)`, nowIso());
+      }
       // Buffer sharing: when each post was sent to social, and what Buffer answered per channel.
       for (const col of ['shared_at TEXT', 'shared TEXT']) { try { this.sql.exec(`ALTER TABLE posts ADD COLUMN ${col}`); } catch {} }
       // Only posts published from now on are shared (the older ones are not re-posted).
@@ -162,10 +172,16 @@ export class Store extends DurableObject {
 
   // ---- posts ----
   // A scheduled post counts as published once its time has passed.
+  // The list is kept in memory between requests: this object is the database's only writer and every write to posts
+  // clears it, so the blog, sitemap, feed and llms.txt do not re-read every post on each request (rows read are
+  // the Workers Free plan's tightest limit). It is re-read at least every 10 minutes all the same.
   listPosts({ all = false } = {}) {
     const n = nowIso();
-    const list = rows(this.sql.exec(`SELECT slug,title,seo_title,description,excerpt,category,cover_id,cover_alt,status,publish_at,published_at,updated_at,created_at,author,length(body) AS chars,
-      substr(body,1,4000) AS body_head FROM posts ORDER BY COALESCE(published_at, publish_at, updated_at) DESC`));
+    if (!this._postRows || Date.now() - this._postRows.at > POSTS_MEMO_MS) {
+      this._postRows = { at: Date.now(), rows: rows(this.sql.exec(`SELECT slug,title,seo_title,description,excerpt,category,cover_id,cover_alt,status,publish_at,published_at,updated_at,created_at,author,length(body) AS chars,
+      substr(body,1,4000) AS body_head FROM posts ORDER BY COALESCE(published_at, publish_at, updated_at) DESC`)) };
+    }
+    const list = this._postRows.rows.map((p) => ({ ...p }));
     for (const p of list) p.live = !isArchived(p.slug) && (p.status === 'published' || (p.status === 'scheduled' && p.publish_at && p.publish_at <= n));
     for (const p of list) if (p.live && p.status === 'scheduled') p.published_at = p.publish_at;
     return all ? list : list.filter((p) => p.live).sort((a, b) => (b.published_at || '').localeCompare(a.published_at || ''));
@@ -243,6 +259,7 @@ export class Store extends DurableObject {
   // data: {originalSlug?, slug, title, seo_title, description, excerpt, category, body, cover_id, cover_alt, action, publish_at}
   savePost(data, who) {
     const t = nowIso();
+    if (data.category === 'AI & Marketing') data = { ...data, category: 'AI Marketing' };   // the merged topic (see the constructor)
     const orig = data.originalSlug ? one(this.sql.exec(`SELECT * FROM posts WHERE slug = ?`, data.originalSlug)) : null;
     if (!orig && this.slugTaken(data.slug)) return { error: 'slug_taken' };
     if (orig && data.slug !== orig.slug && this.slugTaken(data.slug)) return { error: 'slug_taken' };

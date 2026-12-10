@@ -125,13 +125,18 @@ def env(monkeypatch):
     rag_mod._FAILS.clear(); rag_mod._ready_cache.clear(); rag_mod._inflight.clear()
     rag_mod.Rag._CURATED = None
     w = World()
-    # customer sites are fetched through the SSRF-safe fetcher; stand it in for the mock customer
-    monkeypatch.setattr(rag_mod, "_fetch_page", lambda url: httpx.Response(200, text=CUST.get(httpx.URL(url).path, ""), headers={"content-type": "text/html"})
-                        if httpx.URL(url).path in CUST else httpx.Response(404, headers={"content-type": "text/html"}))
+    # customer sites (pages, sitemap, robots.txt) are fetched through the SSRF-safe fetcher; stand it in for the mock customer
+    def fake_fetch(url):
+        path = httpx.URL(url).path
+        if path == "/sitemap.xml":
+            return w.sitemap(CUST, "bayoudental.com")(None)
+        if path in CUST:
+            return httpx.Response(200, text=CUST[path], headers={"content-type": "text/html"})
+        return httpx.Response(404, headers={"content-type": "text/html"})
+    monkeypatch.setattr(rag_mod, "_fetch_page", fake_fetch)
     with respx.mock(assert_all_called=False) as r:
         r.get("https://worlddigital.ai/sitemap.xml").mock(side_effect=w.sitemap(w.ai, "worlddigital.ai"))
         r.get("https://worlddigital.us/sitemap.xml").mock(side_effect=w.sitemap(w.us, "worlddigital.us"))
-        r.get("https://bayoudental.com/sitemap.xml").mock(side_effect=w.sitemap(CUST, "bayoudental.com"))
         r.get(url__regex=r"https://worlddigital\.ai/.*").mock(side_effect=w.page(w.ai, "# WorldDigital.ai\n\nHubs in Houston, TX and Murfreesboro, TN."))
         r.get(url__regex=r"https://worlddigital\.us/.*").mock(side_effect=w.page(w.us, "# Ahmad\n\nPersonal consulting site."))
         r.post("https://api.openai.com/v1/embeddings").mock(side_effect=w.embed)
@@ -1161,3 +1166,35 @@ def test_switch_click_never_undoes_a_recent_change_from_another_instance(env):
     r.provider_set("live", True)   # a click handled by this instance with its stale cache
     on = {x["id"]: x["on"] for x in r.provider_state()["providers"]}
     assert on["cerebras"] is True and on["live"] is True and on["bulk"] is False and on["archive"] is False
+
+
+def test_public_errors_do_not_show_their_cause(env, monkeypatch):
+    """The site relays public endpoints' errors to visitors: the cause is logged, not shown. Admin tools still show it."""
+    c, _ = env
+
+    def boom(self, *a, **k):
+        raise RuntimeError("connect to mongodb+srv://cluster0.internal.example timed out")
+
+    monkeypatch.setattr(rag_mod.Rag, "feedback", boom)
+    r = c.post("/api/rag/feedback", headers=H, json={"id": "x", "vote": "up"})
+    assert r.status_code == 500
+    assert "mongodb" not in r.text and "RuntimeError" not in r.text and "busy" in r.json()["error"]
+    monkeypatch.setattr(rag_mod.Rag, "questions_report", boom)
+    assert "RuntimeError" in c.get("/api/admin/rag/questions", headers=H).json()["error"]
+
+
+def test_customer_robots_and_sitemaps_use_the_public_only_fetcher(env, monkeypatch):
+    c, _ = env
+    seen, stand_in = [], rag_mod._fetch_page
+    monkeypatch.setattr(rag_mod, "_fetch_page", lambda url: (seen.append(httpx.URL(url).path), stand_in(url))[1])
+    tid = c.post("/api/admin/rag/tenants", headers=H, json={"action": "create", "name": "Bayou Dental", "website": "bayoudental.com"}).json()["id"]
+    assert c.post("/api/admin/rag/tenants", headers=H, json={"action": "index-site", "tenant": tid}).json()["pages"] == 1
+    assert {"/robots.txt", "/sitemap.xml", "/"} <= set(seen)
+
+
+def test_customer_files_on_private_addresses_are_not_read():
+    """The real fetcher: a customer's robots.txt or sitemap on a private or metadata address is refused, not fetched."""
+    for base in ("http://127.0.0.1:9", "http://169.254.169.254", "http://10.0.0.1"):
+        with pytest.raises(services.ApiError):
+            rag_mod.site_pages(base, get=rag_mod._get_public)
+        assert rag_mod.robots_rules(base, get=rag_mod._get_public) == []

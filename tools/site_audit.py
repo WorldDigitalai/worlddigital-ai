@@ -6,7 +6,7 @@ robots meta, H1 count, JSON-LD validity and types. Then every internal link foun
 is checked, and the home page is fetched as Googlebot, Bingbot and the main AI crawlers.
 Writes a Markdown report (also to $GITHUB_STEP_SUMMARY) and site-audit.json.
 """
-import concurrent.futures as cf, json, os, re, sys, urllib.parse, urllib.request, urllib.error
+import concurrent.futures as cf, json, os, re, urllib.parse, urllib.request, urllib.error
 from html.parser import HTMLParser
 
 SITES = ["https://worlddigital.ai", "https://worlddigital.us"]

@@ -1,6 +1,6 @@
 // First-party visitor analytics (no cookies, no IP stored). Every real page view of a public page is counted in the Store
-// (table "hits") and shown live at /blog-admin/analytics. A visitor is a salted hash of day + IP + browser: the same person
-// counts once per day, and nothing can be traced back to them. Admin visits, bots and prefetches are not counted.
+// (table "hits") and shown live at /blog-admin/analytics. A visitor is a hash of day + IP + browser with a secret salt: the same
+// person counts once per day, and nothing can be traced back to them. Admin visits, bots and prefetches are not counted.
 
 const BOT = /bot|crawl|spider|slurp|facebookexternalhit|embedly|preview|headless|lighthouse|pagespeed|monitor|uptime|curl|wget|python|go-http|axios|node-fetch|java\/|httpclient|scrapy|phantom|selenium|playwright|puppeteer|bytespider|gptbot|claude|perplexity/i;
 const AI = /chatgpt\.com|openai\.com|perplexity|claude\.ai|gemini\.google|copilot\.microsoft|bard\.google|phind|poe\.com|deepseek|grok|meta\.ai|mistral|you\.com/;
@@ -23,6 +23,11 @@ export function classify(refHost, params, ownHost) {
 export const deviceOf = (ua) => (/ipad|tablet|kindle|silk/i.test(ua) ? 'tablet' : /mobi|android|iphone|ipod/i.test(ua) ? 'mobile' : 'desktop');
 export const browserOf = (ua) => (/edg(e|a|ios)?\//i.test(ua) ? 'Edge' : /opr\/|opera/i.test(ua) ? 'Opera' : /samsungbrowser/i.test(ua) ? 'Samsung' : /firefox|fxios/i.test(ua) ? 'Firefox'
   : /chrome|crios/i.test(ua) ? 'Chrome' : /safari/i.test(ua) ? 'Safari' : 'Other');
+
+// The salt for hashed IP addresses (visitors here, form rate limits in index.js). It must be secret: the repository is public,
+// and with a known salt an IPv4 address can be found from its hash by trying them all. ANALYTICS_SALT if set, else the
+// Worker's internal API token (changing either starts new visitor ids for the rest of that day).
+export const ipSalt = (env = {}) => env.ANALYTICS_SALT || env.TOOLS_API_TOKEN || 'wd';
 
 async function sha(s) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -48,7 +53,7 @@ export async function visitFrom(req, url, res, env = {}) {
   return {
     ts: Date.now(), path: path.slice(0, 200), ref: refHost === own ? '' : refHost.slice(0, 80), channel: classify(refHost, url.searchParams, own),
     country: /^[A-Z]{2}$/.test(req.cf?.country || '') ? req.cf.country : 'XX', device: deviceOf(ua), browser: browserOf(ua),
-    vid: await sha(`${day}|${ip}|${ua}|${env.ANALYTICS_SALT || 'wd'}`),
+    vid: await sha(`${day}|${ip}|${ua}|${ipSalt(env)}`),
   };
 }
 
@@ -111,20 +116,20 @@ export function buildRealtime(rows, latest, now = Date.now()) {
     pages: top((r) => r.path, 8), countries: top((r) => r.country, 8), channels: top((r) => r.channel, 6), latest };
 }
 
-// ---- recording: hits are batched so a busy site does not call the database once per page view ----
-let pending = [], lastFlush = 0;
-const FLUSH_MS = 30000, FLUSH_MAX = 200;
+// ---- recording: hits that arrive close together are written in one database call ----
+let pending = [];
+const FLUSH_DELAY_MS = 5000, FLUSH_MAX = 200;
 
-// Never slows or breaks a page: runs after the response is sent and swallows its own errors. The first hit after 30 quiet seconds is
-// written at once (a quiet site shows up live); during a burst the hits are written together at most every 30 seconds.
-export function trackHit(req, env, ctx, url, res, store) {
+// Never slows or breaks a page: runs after the response is sent and swallows its own errors. Each hit waits a few seconds inside
+// its own request's waitUntil (so it is never left in memory when the isolate is recycled), then writes every hit still waiting.
+// Hits that arrived meanwhile go in the same call, and their own requests then find nothing left to write.
+export function trackHit(req, env, ctx, url, res, store, wait = FLUSH_DELAY_MS) {
   ctx.waitUntil((async () => {
     const v = await visitFrom(req, url, res, env);
     if (!v) return;
-    pending.push(v); if (pending.length > FLUSH_MAX * 5) pending = pending.slice(-FLUSH_MAX);
-    const now = Date.now();
-    if (now - lastFlush < FLUSH_MS && pending.length < FLUSH_MAX) return;
-    lastFlush = now;
+    pending.push(v);
+    if (pending.length < FLUSH_MAX) await new Promise((r) => setTimeout(r, wait));
+    if (!pending.includes(v)) return;   // already written together with an earlier hit
     const batch = pending; pending = [];
     await store(env).recordHits(batch);
   })().catch((e) => console.log('track', e.message)));

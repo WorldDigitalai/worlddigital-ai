@@ -16,7 +16,8 @@ permissions:
   contents: read
 jobs:
   responsive:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # after a real deploy only: not after the test-only run of a pull request (a fork's included), which deploys nothing
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04   # pinned: Playwright cannot install its browser libraries on ubuntu-latest (26.04) yet
     timeout-minutes: 40   # a stuck step (e.g. package mirror) can otherwise hang for 6 hours
     steps:

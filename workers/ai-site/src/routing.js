@@ -7,3 +7,13 @@ export const APP_PREFIXES = ['/login', '/signup', '/dashboard', '/api/', '/auth'
   '/billing', '/account', '/settings', '/webhook', '/stripe'];
 
 export const isAppPath = (lower) => APP_PREFIXES.some((p) => lower.startsWith(p)) && !lower.startsWith('/api/site/');
+
+// Edge cache (index.js): the media addresses, the editor's sign-in cookie, and the cache key.
+export const MEDIA_PATH = /^\/media\/([a-f0-9]{20})(?:\.(?:mp4|jpg|png|webp))?$/;
+export const EDITOR_COOKIE = /(?:^|;\s*)__Host-wd_editor=/;
+// The page plus the one query parameter a page uses (/blog?topic=...). Ad click ids, utm tags and any other
+// parameters share the page's cached copy, so a made-up query string cannot force a database read.
+export function cacheKey(url) {
+  const topic = url.pathname === '/blog' ? (url.searchParams.get('topic') || '').toLowerCase().replace(/[^a-z0-9-]/g, '') : '';
+  return `${url.origin}${url.pathname}${topic ? `?topic=${topic}` : ''}`;
+}

@@ -9,7 +9,8 @@ import { backfillCover, backfillRecentCovers, needsCover } from './covers.js';
 import { handleAdmin, sendEmail, sha256 } from './admin.js';
 import { ROBOTS, LLMS, LLMS_FULL, UPDATED } from './crawl-text.js';
 import { SOCIAL_UPDATED } from './social.js';
-import { INDEXNOW_KEY, PROD_HOSTS, isAppPath } from './routing.js';
+import PAGE_DATES from '../data/page-dates.json';
+import { INDEXNOW_KEY, PROD_HOSTS, isAppPath, MEDIA_PATH, EDITOR_COOKIE, cacheKey } from './routing.js';
 import { backend, toolsProxy, ragAnswer, ragAnswerStream, ragFeedback, ragHandoff, askEmbed, stripeWebhook } from './tools-proxy.js';
 import { ASK_WIDGET } from './ask-widget.js';
 import { withTool } from './tools-widget.js';
@@ -18,7 +19,7 @@ import { internalAi, internalLeads } from './ai.js';
 import { searchPage } from './search.js';
 import { htmlToMarkdown, wantsMarkdown } from './markdown.js';
 export { Store } from './store.js';
-import { trackHit } from './analytics.js';
+import { trackHit, ipSalt } from './analytics.js';
 
 const RAW = new WeakSet(); // app responses we must not touch
 let seeded = false;
@@ -45,12 +46,14 @@ async function blogFromPosts(path, url, posts, prod) {
     const topic = (url.searchParams.get('topic') || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
     return html(blogIndex(posts, { category: topic || null, prod }), 200, 'no-store');
   }
-  const slug = decodeURIComponent(path.slice(6)).toLowerCase();
+  const slug = safeDecode(path.slice(6)).toLowerCase();
   const p = /^[a-z0-9-]+$/.test(slug) ? posts.find((x) => x.slug === slug) : null;
   return p ? html(blogPost(p, posts, { prod }), 200, 'no-store') : null;   // a post that is not bundled: honest 503, never a cached redirect
 }
 
 const staleKey = (u) => u + (u.includes('?') ? '&' : '?') + '__stale=1';
+// A blog address with a broken %-escape (e.g. /blog/%E0) is not a post: '' instead of a URIError and a 500.
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return ''; } };
 
 async function ensureSeed(st) {
   if (seeded) return;
@@ -102,8 +105,9 @@ Canonical: https://worlddigital.ai/.well-known/security.txt
 
 function sitemap(posts) {
   const today = new Date().toISOString().slice(0, 10);
-  // Real change dates: stamping every page with today teaches Google to ignore lastmod.
-  const mod = (p) => (p === '/social' && SOCIAL_UPDATED ? SOCIAL_UPDATED.slice(0, 10) : PAGES[p]?.sitemap?.lastmod || UPDATED);
+  // Real change dates: stamping every page with today teaches Google to ignore lastmod. Each page's own date moves only when
+  // its content does (data/page-dates.json, kept by scripts/page-dates.mjs); /social is dated by its feed.
+  const mod = (p) => (p === '/social' && SOCIAL_UPDATED ? SOCIAL_UPDATED.slice(0, 10) : PAGES[p]?.sitemap?.lastmod || PAGE_DATES[p]?.date || UPDATED);
   const img = (u) => `<image:image><image:loc>${u}</image:loc></image:image>`;
   const urls = Object.entries(PAGES).filter(([, o]) => o.sitemap !== null && !o.noindex).map(([p, o]) => `<url><loc>${SITE}${p === '/' ? '/' : p}</loc><lastmod>${mod(p)}</lastmod><changefreq>${o.sitemap?.changefreq || 'monthly'}</changefreq><priority>${o.sitemap?.priority || '0.5'}</priority>${img(`${SITE}/og.png`)}</url>`);
   urls.push(`<url><loc>${SITE}/blog</loc><lastmod>${(posts[0]?.updated_at || today).slice(0, 10)}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>`);
@@ -183,7 +187,7 @@ async function formSubmit(req, env, ctx, kind) {
     subject = `Job application: ${data.first_name} ${data.last_name} (${data.position})`;
     message = 'Thanks for applying! We read every application and reply within 5 business days.';
   }
-  const ipHash = await sha256(`${req.headers.get('CF-Connecting-IP') || ''}|wd`);
+  const ipHash = await sha256(`${req.headers.get('CF-Connecting-IP') || ''}|${ipSalt(env)}`);
   const ok = await store(env).addLead(kind, data, ipHash.slice(0, 32));
   if (!ok) return reply(false, 'We already received several submissions from you. Please email support@worlddigital.ai instead.', 429);
   const rows = Object.entries(data).map(([k, v]) => `<tr><td style="padding:6px 12px;color:#4A5B70">${esc(k)}</td><td style="padding:6px 12px">${esc(v)}</td></tr>`).join('');
@@ -230,7 +234,7 @@ async function handle(req, env, ctx) {
   if (lower === '/api/rag/feedback') return ragFeedback(req, env);
   if (lower === '/api/rag/handoff') return ragHandoff(req, env, async (d) => {
     // also a form entry + the usual notification email, so a question hand-off is handled like any other lead
-    const ipHash = await sha256(`${req.headers.get('CF-Connecting-IP') || ''}|wd`);
+    const ipHash = await sha256(`${req.headers.get('CF-Connecting-IP') || ''}|${ipSalt(env)}`);
     if (!(await store(env).addLead('question', { email: d.email, question: d.question }, ipHash.slice(0, 32)))) return;
     ctx.waitUntil(sendEmail(env, env.NOTIFY_EMAIL || 'support@worlddigital.ai', 'Question from the site search: please email back',
       `<div style="font-family:Arial,sans-serif;font-size:15px"><p>A visitor asked the AI a question and wants an email reply.</p><p><b>Email:</b> ${esc(d.email)}<br><b>Question:</b> ${esc(d.question)}</p><p><a href="${SITE}/blog-admin/leads">See all entries</a></p></div>`, d.email));
@@ -295,7 +299,7 @@ ${key ? `<script src="/ask.js" data-key="${key}" async></script>` : ''}`;
         const topic = (url.searchParams.get('topic') || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
         return html(blogIndex(posts, { category: topic || null, prod }), 200, 'public, max-age=0, s-maxage=60');
       }
-      const slug = decodeURIComponent(path.slice(6)).toLowerCase();
+      const slug = safeDecode(path.slice(6)).toLowerCase();
       if (!/^[a-z0-9-]+$/.test(slug)) return redirect('/blog'); // old WordPress addresses (tags, feeds, sitemaps)
       const p = withPostFixes(await st.getPost(slug));
       if (p?.redirect) return redirect(`/blog/${p.redirect}`);
@@ -311,11 +315,12 @@ ${key ? `<script src="/ask.js" data-key="${key}" async></script>` : ''}`;
         .catch((e) => console.log('cover:', String((e && e.message) || e).slice(0, 160))));
       return html(blogPost(p, posts, { prod }), 200, 'public, max-age=0, s-maxage=60');
     }
-    const media = /^\/media\/([a-f0-9]{20})(?:\.(?:mp4|jpg|png|webp))?$/.exec(path);
+    const media = MEDIA_PATH.exec(path);
     if (media) {
       const m = await store(env).getMedia(media[1]);
       if (!m) return new Response('Not found', { status: 404 });
-      return new Response(m.bytes, { headers: { 'Content-Type': m.type, 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'" } });
+      // Browsers keep a file for a year; the edge cache (s-maxage) for a day, so a removed file stops being served.
+      return new Response(m.bytes, { headers: { 'Content-Type': m.type, 'Cache-Control': 'public, max-age=31536000, s-maxage=86400, immutable', 'Content-Security-Policy': "default-src 'none'" } });
     }
   }
 
@@ -359,14 +364,19 @@ export default {
     const prod = PROD_HOSTS.has(url.hostname);
     if (url.hostname === 'www.worlddigital.ai') return redirect(`${SITE}${url.pathname}${url.search}`);
     // Edge cache for pages built from the blog database (blog, sitemap, llms.txt, feed): crawlers get them
-    // without a database round trip. Signed-in editors (cookie) always get a fresh copy.
-    const cacheable = prod && req.method === 'GET' && !req.headers.get('Cookie') && !wantsMarkdown(req) &&
+    // without a database round trip. Signed-in editors (their sign-in cookie; analytics cookies don't count) always
+    // get a fresh copy. The key leaves out query parameters the pages don't use (see cacheKey).
+    const isMedia = MEDIA_PATH.test(url.pathname);
+    const cacheable = prod && req.method === 'GET' && !EDITOR_COOKIE.test(req.headers.get('Cookie') || '') && !wantsMarkdown(req) &&
       (/^\/blog(\/|$)/.test(url.pathname) || ['/sitemap.xml', '/sitemap.txt', '/llms.txt', '/llms-full.txt'].includes(url.pathname) ||
        // static marketing pages (same HTML for everyone): served from the edge for 5 minutes, like the blog
-       (!url.search && !!PAGES[url.pathname] && !PAGES[url.pathname].noindex));
+       (!!PAGES[url.pathname] && !PAGES[url.pathname].noindex) ||
+       // images and videos never change at their address (kept at the edge for a day, see the /media route)
+       isMedia);
+    const key = cacheKey(url);
     const cache = caches.default;
     if (cacheable) {
-      const hit = await cache.match(req.url);
+      const hit = await cache.match(key);
       if (hit) { if (prod) trackHit(req, env, ctx, url, hit, store); return hit; }
     }
     try {
@@ -376,22 +386,27 @@ export default {
       let out = withHeaders(res, prod);
       // AI agents asking for Markdown get the same page as clean Markdown.
       if (wantsMarkdown(req) && out.status === 200 && (out.headers.get('Content-Type') || '').startsWith('text/html')) {
-        const md = htmlToMarkdown(await out.text(), url.origin + url.pathname);
-        out = withHeaders(new Response(md, { headers: { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'public, max-age=0, s-maxage=300', Vary: 'Accept' } }), prod);
+        const src = await out.text(), cc = out.headers.get('Cache-Control') || '';
+        const h = { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': /no-store|private/.test(cc) ? cc : 'public, max-age=0, s-maxage=300', Vary: 'Accept' };
+        // A page kept out of search (robots meta tag or header) stays out as Markdown too: the meta tag is not in the Markdown.
+        const meta = /<meta name="robots" content="([^"]*noindex[^"]*)"/i.exec(src);
+        const robots = out.headers.get('X-Robots-Tag') || (meta ? meta[1] : '');
+        if (robots) h['X-Robots-Tag'] = robots;
+        out = withHeaders(new Response(htmlToMarkdown(src, url.origin + url.pathname), { headers: h }), prod);
         return out;
       }
       const isFb = out.headers.get('X-Fallback') === '1';
-      if (cacheable && out.status === 200 && !isFb) ctx.waitUntil(cache.put(req.url, out.clone()));
-      if (cacheable && out.status === 200 && !isFb) {   // a day-long spare copy, used only if the database is down (see the catch below)
+      if (cacheable && out.status === 200 && !isFb) ctx.waitUntil(cache.put(key, out.clone()));
+      if (cacheable && !isMedia && out.status === 200 && !isFb) {   // a day-long spare copy, used only if the database is down (see the catch below)
         const c = out.clone(), h = new Headers(c.headers); h.set('Cache-Control', 'public, max-age=86400'); h.delete('Set-Cookie');
-        ctx.waitUntil(cache.put(staleKey(req.url), new Response(c.body, { status: 200, headers: h })));
+        ctx.waitUntil(cache.put(staleKey(key), new Response(c.body, { status: 200, headers: h })));
       }
       if (prod && !isFb) trackHit(req, env, ctx, url, out, store);
       return out;
     } catch (e) {
       console.log('error', e.stack || e.message);
       if (cacheable) {   // visitors still get the last good copy of the page while the database is unavailable
-        const old = await cache.match(staleKey(req.url));
+        const old = await cache.match(staleKey(key));
         if (old) { const h = new Headers(old.headers); h.set('X-Served-Stale', '1'); h.set('Cache-Control', 'no-store'); return new Response(old.body, { status: 200, headers: h }); }
       }
       if (isDbDown(e)) {   // the database is over its allowance: say so honestly, and tell crawlers to come back

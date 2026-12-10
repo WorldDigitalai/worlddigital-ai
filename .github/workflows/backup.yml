@@ -1,6 +1,7 @@
 name: Backup (MongoDB + blog store)
-# Nightly: exports the data that cannot be rebuilt, encrypts it, and keeps 30 days of copies as private artifacts
-# of this repository (Actions > Backup > a run > Artifacts).
+# Nightly: exports the data that cannot be rebuilt, encrypts it, and keeps 30 days of encrypted copies as artifacts
+# of this repository (Actions > Backup > a run > Artifacts). While the repository is public, any GitHub user can
+# download them, so the encryption is what keeps them private: BACKUP_PASSPHRASE should be long, random and used for nothing else.
 #   MongoDB (Cloud Run /api/admin/backup): orders, paid reports, billing history, knowledge-base pages,
 #     private and customer documents (without embeddings), questions, metrics, sync history
 #   Blog store (worlddigital.ai /api/site/backup): posts, redirects, media, form leads, settings, admin log
@@ -21,6 +22,7 @@ jobs:
     env:
       TOKEN: ${{ secrets.TOOLS_API_TOKEN }}
       PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE || secrets.TOOLS_API_TOKEN }}
+      HAS_OWN_KEY: ${{ secrets.BACKUP_PASSPHRASE != '' }}
       API: https://worlddigital-ai-api-250920469327.us-central1.run.app
       SITE: https://worlddigital.ai
     steps:
@@ -47,6 +49,8 @@ jobs:
           python3 -c "import json;d=json.load(open('b/site.json'));print(f\"::notice title=Blog backup::{len(d['posts'])} posts, {len(d['redirects'])} redirects, {len(d['leads'])} leads, {len(d['media'])} media files ($off exported)\")"
       - name: Encrypt
         run: |
+          [ -n "$PASSPHRASE" ] || { echo "::error::No BACKUP_PASSPHRASE or TOOLS_API_TOKEN secret: a backup is never uploaded unencrypted"; exit 1; }
+          [ "$HAS_OWN_KEY" = "true" ] || echo "::warning title=Backup key::BACKUP_PASSPHRASE is not set, so this backup is encrypted with TOOLS_API_TOKEN. Set a separate long random BACKUP_PASSPHRASE secret (keep the old token to open older backups)."
           tar czf backup.tar.gz -C b .
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in backup.tar.gz -out backup.tar.gz.enc -pass env:PASSPHRASE
           rm -rf b backup.tar.gz

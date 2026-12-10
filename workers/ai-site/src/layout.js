@@ -1,5 +1,6 @@
 // Shared page shell for worlddigital.ai: head (SEO + analytics), header, footer, CSS.
 import { CHAT_HTML } from './chat.js';
+import { decodeEntities } from './markdown.js';
 export const SITE = 'https://worlddigital.ai';
 export const CONTACT = '/contact';
 export const START = '/tools';
@@ -347,7 +348,8 @@ ${o.noChat ? '' : CHAT_HTML}
 
 // FAQPage schema from <details><summary>Q</summary><p>A</p></details> blocks in a page body.
 export function faqSchema(body) {
-  const strip = (s) => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+  // Plain text: tags out, every entity decoded once (&rsquo; and &#8217; become ’; "&amp;lt;" stays "&lt;"), one line.
+  const strip = (s) => decodeEntities(s.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
   // Ignore <details> inside <script> (e.g. the free report's JS template): only visible FAQs count.
   const visible = String(body).replace(/<script\b[\s\S]*?<\/script>/gi, '');
   const items = [...visible.matchAll(/<details[^>]*>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)]
@@ -355,6 +357,9 @@ export function faqSchema(body) {
   if (!items.length) return null;
   return { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: items.map((x) => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })) };
 }
+
+// The founder, as named on /about. Also the author of the pricing article (pages.js), which adds the @id of his own site's Person.
+export const FOUNDER = { '@type': 'Person', name: 'Ahmad Awwad', url: `${SITE}/about`, sameAs: ['https://www.linkedin.com/in/ahmadawwad89', 'https://worlddigital.us/'] };
 
 export const ORG = {
   '@context': 'https://schema.org', '@type': ['Organization', 'ProfessionalService'], '@id': `${SITE}/#org`,
@@ -375,7 +380,7 @@ export const ORG = {
   knowsAbout: ['Software development', 'SaaS', 'Custom software development', 'AI automation', 'API integration', 'EHR and EMR integration', 'Search engine optimization', 'Local SEO', 'Generative engine optimization (GEO)', 'Answer engine optimization (AEO)',
     'AI search visibility', 'Google Ads management', 'PPC management', 'Keyword research', 'Content marketing', 'Website design', 'Multi-location SEO'],
   areaServed: [{ '@type': 'Country', name: 'United States' }, { '@type': 'Country', name: 'Canada' }],
-  founder: { '@type': 'Person', name: 'Ahmad Awwad', url: `${SITE}/about`, sameAs: ['https://www.linkedin.com/in/ahmadawwad89', 'https://worlddigital.us/'] },
+  founder: FOUNDER,
   sameAs: [...SOCIAL.map(([, u]) => u), BBB, 'https://worlddigital.us/'],
 };
 

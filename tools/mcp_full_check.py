@@ -2,7 +2,7 @@
 register -> authorize -> approve (through the site's own consent endpoint, as the owner) -> token -> initialize ->
 tools/list -> each tool -> refresh -> revoke. Prints statuses and shapes only: no tokens, no lead details.
 Env: API (server base URL), TOKEN (internal token), APPROVER (admin email recorded as the approver)."""
-import base64, hashlib, json, os, secrets, sys, urllib.parse
+import base64, hashlib, os, secrets, sys, urllib.parse
 import requests
 
 API, TOKEN, WHO = os.environ["API"].rstrip("/"), os.environ["TOKEN"], os.environ["APPROVER"]

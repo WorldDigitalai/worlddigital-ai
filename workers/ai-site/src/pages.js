@@ -27,7 +27,7 @@ import unsubscribe from './pages/unsubscribe.html';
 import privacy from '../content/legal/privacy-policy.md';
 import terms from '../content/legal/terms-and-conditions.md';
 import cookies from '../content/legal/cookies-policy.md';
-import { ORG, SITE, crumbs, esc, toolCards, TOOLS } from './layout.js';
+import { ORG, FOUNDER, SITE, crumbs, esc, toolCards, TOOLS } from './layout.js';
 import { mdToHtml, parseFrontmatter } from './md.js';
 
 const svc = (name, path, description, serviceType) => ({
@@ -123,6 +123,11 @@ function legal(md, path) {
   };
 }
 
+// The monthly plan as structured data: a price per month (a bare price reads as a one-time payment).
+const PLAN_OFFER = { '@context': 'https://schema.org', '@type': 'Offer', name: 'SEO & AI Search Visibility plan', price: '199.99', priceCurrency: 'USD', url: `${SITE}/ai-seo-agency#plan`,
+  priceSpecification: { '@type': 'UnitPriceSpecification', price: '199.99', priceCurrency: 'USD', unitText: 'MONTH', referenceQuantity: { '@type': 'QuantitativeValue', value: 1, unitCode: 'MON' } },
+  seller: { '@id': `${SITE}/#org` } };
+
 export const PAGES = {
   '/': { keywords: 'seo software, ai seo tools, marketing software for small business, custom software development, ai automation, software company, seo services, ai visibility checker', body: home, cta: false, tools: false, title: 'SEO, AI Marketing & Custom Software | WorldDigital.ai',
     description: 'WorldDigital.ai is a software company: AI tools for SEO and AI search visibility, plus custom software, AI automation and integrations for SMBs and enterprises.',
@@ -134,13 +139,13 @@ export const PAGES = {
   '/ai-seo-agency': { keywords: 'ai seo, ai seo agency, ai seo services, ai seo company, ai search optimization agency, ai search agency, generative engine optimization, generative engine optimization services, answer engine optimization, aeo seo, geo seo, llm seo, chatgpt seo, ai search optimization', body: seo, cta: false, title: 'AI SEO Agency: GEO, AEO & AI SEO Services | WorldDigital.ai',
     description: 'AI SEO agency for SMBs, SMEs and enterprises: GEO, AEO and AI SEO services to rank on Google and get cited by ChatGPT and AI Overviews. $199.99/month.',
     schema: [svc('SEO & AI Search Visibility', '/ai-seo-agency', 'SEO, AI SEO, AEO and GEO for SMBs, SMEs and enterprises, $199.99 per month.', 'Search engine optimization'),
-      { '@context': 'https://schema.org', '@type': 'Offer', name: 'SEO & AI Search Visibility plan', price: '199.99', priceCurrency: 'USD', url: `${SITE}/ai-seo-agency#plan`, seller: { '@id': `${SITE}/#org` } },
+      PLAN_OFFER,
       crumbs([['Home', '/'], ['Services', '/services'], ['SEO & AI Search', '/ai-seo-agency']])], sitemap: { priority: '0.9' } },
   '/ai-seo-pricing': { keywords: 'ai seo pricing, ai seo cost, how much does ai seo cost, aeo pricing, geo pricing, affordable ai seo, ai seo services for small business, ai seo agency pricing', body: pricing, cta: false,
     title: 'AI SEO Pricing: $199.99/mo vs Agencies | WorldDigital.ai',
     description: 'How much AI SEO (AEO/GEO) costs in 2026: Fiverr gigs, $100-$500 plans, $500-$2,500 packages and $1,500+ agencies compared with sources. Our plan: $199.99/mo.',
-    schema: [{ '@context': 'https://schema.org', '@type': 'Article', headline: 'AI SEO pricing in 2026: what $200 a month gets you vs. agencies and Fiverr', datePublished: '2026-10-27', dateModified: '2026-12-09', author: { '@id': 'https://worlddigital.us/#person' }, publisher: { '@id': `${SITE}/#org` }, mainEntityOfPage: `${SITE}/ai-seo-pricing` },
-      { '@context': 'https://schema.org', '@type': 'Offer', name: 'SEO & AI Search Visibility plan', price: '199.99', priceCurrency: 'USD', url: `${SITE}/ai-seo-agency#plan`, seller: { '@id': `${SITE}/#org` } },
+    schema: [{ '@context': 'https://schema.org', '@type': 'Article', headline: 'AI SEO pricing in 2026: what $200 a month gets you vs. agencies and Fiverr', datePublished: '2026-10-27', dateModified: '2026-12-09', author: { ...FOUNDER, '@id': 'https://worlddigital.us/#person' }, publisher: { '@id': `${SITE}/#org` }, mainEntityOfPage: `${SITE}/ai-seo-pricing` },
+      PLAN_OFFER,
       crumbs([['Home', '/'], ['SEO & AI Search', '/ai-seo-agency'], ['AI SEO pricing', '/ai-seo-pricing']])], sitemap: { priority: '0.8' } },
   '/google-ads-agency': { keywords: 'google ads agency, google ads management, google ads management services, ppc management services, ppc agency, ppc management, google ads expert, local service ads', body: ads, cta: false, title: 'Google Ads Agency & PPC Management | WorldDigital.ai',
     description: 'Google Ads agency for SMBs, SMEs and enterprises: PPC management, Performance Max and Local Service Ads built around leads and cost per lead.',
@@ -154,7 +159,7 @@ export const PAGES = {
     title: 'Epic, EHR & EMR Integration Services | WorldDigital.ai',
     description: 'Google Ads for patient bookings, plus Epic, EHR and EMR integration through specialist partners for hospitals, health systems and large clinics.',
     schema: [svc('EHR & EMR integration', '/ehr-emr-integration', 'Google Ads for patient bookings with cost per booked visit, and Epic, EHR and EMR integration delivered through vetted regional integration partners, with WorldDigital.ai as the single point of contact, for hospitals, health systems and large clinics.', 'Google Ads for healthcare, Epic and EHR integration partner matching'),
-      crumbs([['Home', '/'], ['Services', '/services'], ['EHR & EMR integration', '/ehr-emr-integration']])], sitemap: { priority: '0.9', lastmod: '2026-10-27' } },
+      crumbs([['Home', '/'], ['Services', '/services'], ['EHR & EMR integration', '/ehr-emr-integration']])], sitemap: { priority: '0.9' } },
   '/about': { body: about, cta: false, title: 'About WorldDigital.ai | Software Company',
     description: 'WorldDigital.ai is a software company in Houston, TX and Murfreesboro, TN making AI marketing tools and custom software for businesses across the US and Canada.',
     schema: [ORG, crumbs([['Home', '/'], ['About us', '/about']])], sitemap: { priority: '0.7' } },

@@ -1,6 +1,8 @@
 name: Site audit (both sites)
 # Crawls worlddigital.ai and worlddigital.us like a search engine: every sitemap page, every internal link,
 # crawler access, plus which pages Google showed in search (Search Console bulk export in BigQuery).
+# The Search Console numbers are private business data: they are read and posted only while this repository is
+# private (the report issue, job summary, logs and artifacts of a public repository can be read by anyone).
 on:
   workflow_dispatch:
   schedule:
@@ -20,8 +22,17 @@ jobs:
       - name: Deep SEO check (canonical, breadcrumbs, metadata, structured data, internal links)
         # SEO regressions must fail the audit rather than being reported as a green run.
         run: python3 tools/seo_deep_audit.py
+      - name: Is this repository private? (Search Console numbers are shown only then)
+        id: vis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          p=$(gh api "repos/${{ github.repository }}" -q .private || echo unknown)
+          echo "private=$p" >> "$GITHUB_OUTPUT"
+          [ "$p" = "true" ] || echo "::notice title=Search Console::skipped: the repository is public, so its issues, logs and artifacts are public"
       - uses: google-github-actions/auth@v3
         id: gcp
+        if: steps.vis.outputs.private == 'true'
         continue-on-error: true
         with:
           workload_identity_provider: projects/250920469327/locations/global/workloadIdentityPools/github/providers/github

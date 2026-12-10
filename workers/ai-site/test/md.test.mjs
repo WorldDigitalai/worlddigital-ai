@@ -38,6 +38,23 @@ test('frontmatter and reading time', () => {
   assert.equal(readMinutes('word '.repeat(450)), 3);
 });
 
+test('heading ids are unique on a page and never empty', () => {
+  const ids = [...mdToHtml('## Example\n\na\n\n## Example\n\nb\n\n## !!!\n').matchAll(/<h2 id="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids, ['example', 'example-2', 'section']);
+  assert.match(mdToHtml('## Example\n'), /<h2 id="example">/, 'each page starts fresh');
+});
+
+test('a post shows the same reading time on the blog cards and on its own page', async () => {
+  const { blogIndex, blogPost } = await import('../src/blog.js');
+  for (const words of [180, 900, 1100, 2600]) {
+    const body = ('Lorem ipsum dolor [sit](https://example.com/a-fairly-long-link-address) amet. ').repeat(words / 8);
+    const post = { slug: 'p', title: 'P', description: 'd', excerpt: 'e', category: 'SEO', body, published_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', live: true };
+    const card = /(\d+) min read/.exec(blogIndex([{ ...post, body: undefined, chars: body.length }], { category: null, prod: true }))[1];
+    const page = /(\d+) min read/.exec(blogPost(post, [], { prod: true }))[1];
+    assert.equal(card, page, `${words} words`);
+  }
+});
+
 test('app paths pass through, site pages do not', () => {
   for (const p of ['/login', '/dashboard', '/dashboard/x', '/api/stripe/webhook', '/signup', '/_next/static/a.js', '/subscribe']) assert.ok(isAppPath(p), p);
   for (const p of ['/', '/blog', '/services', '/about', '/api/site/waitlist', '/help']) assert.ok(!isAppPath(p), p);

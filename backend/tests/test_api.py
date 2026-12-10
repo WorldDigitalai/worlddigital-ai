@@ -179,6 +179,28 @@ def test_validation_and_limits(env):
     assert r.status_code == 429 and "limit" in r.json()["error"]
 
 
+def test_our_test_domains_still_have_the_daily_limit(env):
+    """worlddigital.ai skips the per-website free count, not the per-visitor daily limit (each new preview costs credit)."""
+    c, _ = env
+    for i in range(3):
+        r = c.post("/api/tools/content/preview", json={"url": "worlddigital.ai", "platform": "instagram", "kind": "post", "offer": f"offer {i}"})
+        assert r.status_code == 200
+    r = c.post("/api/tools/content/preview", json={"url": "worlddigital.ai", "platform": "instagram", "kind": "post", "offer": "offer 9"})
+    assert r.status_code == 429 and "limit" in r.json()["error"]
+
+
+def test_human_check_is_not_repeated_after_the_site_did_it(env, monkeypatch):
+    """A Turnstile token works once: when the site's proxy has checked it (x-wd-human), the backend does not check again."""
+    c, _ = env
+
+    def refuse(*_a, **_k):
+        raise main.ApiError("turnstile failed", 403, "Please complete the quick check and try again.")
+
+    monkeypatch.setattr(main, "verify_turnstile", refuse)
+    assert c.post("/api/tools/keywords/preview", json={"url": "business1.com"}).status_code == 403
+    assert c.post("/api/tools/keywords/preview", json={"url": "business1.com"}, headers={"x-wd-human": "1"}).status_code == 200
+
+
 def test_requires_internal_token(env):
     c, _ = env
     r = TestClient(main.app).post("/api/tools/keywords/preview", json={"url": "a.com"})
@@ -208,19 +230,22 @@ def test_two_free_previews_per_website(env):
     other = c.post("/api/tools/content/preview", headers={"cf-connecting-ip": "5.6.7.8"},
                    json={"url": "other-shop.com", "platform": "instagram", "kind": "post"}).json()
     assert other["notice"] is None and len(other["items"]) == 1
-    # Our own sites stay unlimited for testing.
+    # Our own sites skip the two-per-website limit for testing (the daily limit per visitor still applies:
+    # test_our_test_domains_still_have_the_daily_limit), so a new visitor gets three full previews of one.
     for plat in ("instagram", "linkedin", "facebook"):
-        d = post("worlddigital.us", plat)
+        d = c.post("/api/tools/content/preview", headers={"cf-connecting-ip": "9.9.9.9"},
+                   json={"url": "worlddigital.us", "platform": plat, "kind": "post"}).json()
         assert d["notice"] is None and len(d["items"]) == 1
 
 
 def test_site_audit_only_our_domains(env, monkeypatch):
     c, _ = env
-    assert c.get("/api/tools/site-audit?domain=competitor.com").status_code == 403
+    assert c.get("/api/tools/site-audit?domain=worlddigital.ai").status_code != 200   # paid: never under the public /api/tools/
+    assert c.get("/api/admin/site-audit?domain=competitor.com").status_code == 403
     from app import audit
     monkeypatch.setattr(audit, "run", lambda s, d: {"ok": d})
-    assert c.get("/api/tools/site-audit?domain=worlddigital.ai").json()["state"] == "running"
-    d = c.get("/api/tools/site-audit?domain=worlddigital.ai").json()
+    assert c.get("/api/admin/site-audit?domain=worlddigital.ai").json()["state"] == "running"
+    d = c.get("/api/admin/site-audit?domain=worlddigital.ai").json()
     assert d["state"] == "done" and d["result"] == {"ok": "worlddigital.ai"}
 
 

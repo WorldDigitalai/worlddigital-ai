@@ -4,11 +4,14 @@ Pure logic plus calls into services.py; no web framework or database code here.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .config import Settings
 from .services import ApiError, keywords_for_keywords, keywords_for_site, openai_json, read_site
+
+log = logging.getLogger("worlddigital.products")
 
 COUNTRIES = {
     "us": {"label": "United States", "in_text": "the United States", "code": 2840},
@@ -64,7 +67,7 @@ INTENTS = ("Transactional", "Commercial", "Informational", "Local")
 
 def fit(text, max_: int) -> str:
     """Trim to a character limit at a word boundary."""
-    s = " ".join(str(text or "").split(" ")).strip()
+    s = str(text or "").strip()
     if len(s) <= max_:
         return s
     cut = s[: max_ + 1]
@@ -105,7 +108,7 @@ def generate_keywords(s: Settings, *, url: str, domain: str, country: str) -> di
     try:
         add_all(keywords_for_site(s, domain, loc["code"]))
     except ApiError as e:
-        print("keywords_for_site failed:", e)
+        log.warning("keywords_for_site failed: %s", e)
 
     if sum(1 for k in seen.values() if (k["volume"] or 0) > 0) < 25:
         seeds = openai_json(s, system="You are an SEO strategist. Reply with JSON only.", max_tokens=500, user=(

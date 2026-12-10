@@ -22,7 +22,10 @@ async function hmac(key, msg) {
 }
 const getCookie = (req, name) => {
   const c = req.headers.get('Cookie') || '';
-  for (const part of c.split(/;\s*/)) { const i = part.indexOf('='); if (i > 0 && part.slice(0, i) === name) return decodeURIComponent(part.slice(i + 1)); }
+  for (const part of c.split(/;\s*/)) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i) === name) { try { return decodeURIComponent(part.slice(i + 1)); } catch { return null; } }   // a broken %-escape: no cookie, not a 500
+  }
   return null;
 };
 const admins = (env) => String(env.ADMIN_EMAILS || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
@@ -65,11 +68,15 @@ function topbar(email, csrf) {
 <form method="post" action="/blog-admin/logout" style="margin:0"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Sign out</button></form></div></div></div>`;
 }
 
+// Subjects and reply-to addresses can carry what a visitor typed into a form: one line only, and a plain address or none.
+const oneLine = (s, n = 200) => String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+const plainAddress = (s) => (/^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/.test(String(s || '')) ? String(s) : '');
 async function sendEmail(env, to, subject, html, replyTo) {
   if (!env.RESEND_API_KEY) { console.log('No RESEND_API_KEY; sign-in link not emailed.'); return false; }
+  const reply = plainAddress(replyTo);
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: env.MAIL_FROM || 'WorldDigital.ai <login@worlddigital.ai>', to: [to], subject, html, ...(replyTo ? { reply_to: replyTo } : {}) }),
+    body: JSON.stringify({ from: env.MAIL_FROM || 'WorldDigital.ai <login@worlddigital.ai>', to: [to], subject: oneLine(subject), html, ...(reply ? { reply_to: reply } : {}) }),
   });
   if (!r.ok) console.log('Resend error', r.status, (await r.text()).slice(0, 300));
   return r.ok;
@@ -660,7 +667,8 @@ export async function handleAdmin(req, env, url, store, ctx, { pingNow, prod }) 
     await store.addSession(await sha256(tok), email, SESSION_MS);
     // back to an assistant's sign-in request if that is what sent the person here (cookie set below, 15 minutes)
     const next = (/(?:^|;\s*)wd_next=([^;]+)/.exec(req.headers.get('Cookie') || '') || [])[1];
-    const back = next && NEXT_RE.test(decodeURIComponent(next)) ? decodeURIComponent(next) : '/blog-admin';
+    let back = '/blog-admin';
+    try { if (next && NEXT_RE.test(decodeURIComponent(next))) back = decodeURIComponent(next); } catch {}   // a broken cookie: the editor home
     const h = new Headers({ Location: back, 'Cache-Control': 'no-store' });
     h.append('Set-Cookie', `${COOKIE}=${tok}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_MS / 1000}`);
     if (next) h.append('Set-Cookie', 'wd_next=; Path=/blog-admin; HttpOnly; Secure; SameSite=Lax; Max-Age=0');

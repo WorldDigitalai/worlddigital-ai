@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, deviceOf, browserOf, visitFrom, windowOf, buildReport, buildRealtime, trackHit } from '../src/analytics.js';
+import { classify, deviceOf, browserOf, visitFrom, windowOf, buildReport, buildRealtime, trackHit, ipSalt } from '../src/analytics.js';
 import { analyticsPage, analyticsData } from '../src/admin.js';
 
 const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
@@ -108,13 +108,25 @@ test('Refresh now: skips the cache once, then is throttled for 15 s', async () =
   const h = await analyticsPage('n', { email: 'a@b.c', csrf: 'x' }).text(); assert.ok(h.includes('id="refresh"') && h.includes('Refresh now'));
 });
 
-test('hits are written in batches: the first at once, a burst together, never one database call per page view', async () => {
+test('hits are written in batches: a burst in one database call, and none left behind in memory', async () => {
   const batches = [], store = () => ({ recordHits: async (b) => { batches.push(b.length); } });
   const jobs = [], ctx = { waitUntil: (p) => jobs.push(p) };
   const mk = () => { const r = req('/p'); return [r, new URL(r.url), html()]; };
-  for (let i = 0; i < 12; i++) { const [r, u, res] = mk(); trackHit(r, {}, ctx, u, res, store); }
+  for (let i = 0; i < 12; i++) { const [r, u, res] = mk(); trackHit(r, {}, ctx, u, res, store, 20); }
   await Promise.all(jobs);
-  assert.equal(batches.length, 1, 'only the first hit is written at once'); assert.equal(batches[0], 1);
+  assert.deepEqual(batches, [12], 'one call for the burst, and every hit is written before the requests end');
+  const [r, u, res] = mk(); trackHit(r, {}, ctx, u, res, store, 20);
+  await Promise.all(jobs);
+  assert.deepEqual(batches, [12, 1], 'a later hit is written by its own request');
+});
+
+test('visitor ids use a secret salt (the code is public, so a known salt would let IPs be guessed from their hash)', async () => {
+  assert.equal(ipSalt({}), 'wd');
+  assert.equal(ipSalt({ TOOLS_API_TOKEN: 't' }), 't');
+  assert.equal(ipSalt({ TOOLS_API_TOKEN: 't', ANALYTICS_SALT: 's' }), 's');
+  const vid = async (env) => { const r = req('/'); return (await visitFrom(r, new URL(r.url), html(), env)).vid; };
+  assert.notEqual(await vid({ TOOLS_API_TOKEN: 'one' }), await vid({ TOOLS_API_TOKEN: 'two' }));
+  assert.equal(await vid({ TOOLS_API_TOKEN: 'one' }), await vid({ TOOLS_API_TOKEN: 'one' }), 'the same visitor keeps one id for the day');
 });
 
 test('database down: pages come back from the last good copy, or from the bundled posts, instead of a 500', async () => {

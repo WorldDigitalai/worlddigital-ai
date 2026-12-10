@@ -1,6 +1,10 @@
 // Public blog: /blog, /blog/<slug>, /blog/feed.xml. Posts live in the Store (Durable Object).
 import { page, esc, SITE, REPORT, crumbs } from './layout.js';
-import { mdToHtml, mdToText, readMinutes, parseFrontmatter } from './md.js';
+import { mdToHtml, mdToText, parseFrontmatter } from './md.js';
+
+// Minutes to read, from the post's length: the blog cards only have the length (listPosts), so the post page uses the
+// same rule and both show the same number.
+const minutesOf = (p) => Math.max(1, Math.ceil((p.chars ?? String(p.body || '').length) / 1250));
 import p1 from '../content/blog/how-ai-marketing-automation-works.md';
 import p2 from '../content/blog/google-ads-management-local-businesses.md';
 import p3 from '../content/blog/essential-strategies-for-effective-digital-marketing-in-2026.md';
@@ -38,7 +42,7 @@ ${img ? `<img src="${img}" alt="${esc(p.cover_alt || p.title || '')}" loading="l
 <span class="chip" style="align-self:flex-start">${esc(p.category || 'Guide')}</span>
 <h2 class="h" style="font-size:21px;line-height:1.3">${esc(p.title)}</h2>
 <p class="muted" style="margin:0;line-height:1.55">${esc(p.excerpt || p.description || '')}</p>
-<span class="muted" style="font-size:14px;margin-top:auto">${esc(fmtDate(p.published_at))} · ${p.chars ? Math.max(1, Math.ceil(p.chars / 1250)) : readMinutes(p.body || '')} min read</span>
+<span class="muted" style="font-size:14px;margin-top:auto">${esc(fmtDate(p.published_at))} · ${minutesOf(p)} min read</span>
 </a>`;
 }
 
@@ -73,7 +77,7 @@ ${filters}
 
 export function blogPost(p, others, { prod, preview = false }) {
   const html = mdToHtml(p.body, { title: p.title });
-  const minutes = readMinutes(p.body);
+  const minutes = minutesOf(p);
   const img = cover(p);
   const related = others.filter((o) => o.slug !== p.slug).sort((a, b) => (a.category === p.category ? -1 : 0) - (b.category === p.category ? -1 : 0)).slice(0, 3);
   const date = p.published_at || p.publish_at || p.updated_at;

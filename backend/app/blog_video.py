@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
 import os
 import re
 import subprocess
@@ -28,6 +29,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .config import Settings
 from .services import ApiError, openai_json, record_usage
+
+log = logging.getLogger("worlddigital.blog_video")
 
 W, H, FPS = 720, 1280, 24
 MAX_BYTES = 1_850_000
@@ -296,7 +299,7 @@ def make_video(s: Settings, *, title: str, excerpt: str, body: str, cover_url: s
             if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"):
                 cover = Image.open(io.BytesIO(r.content))
         except Exception as e:  # noqa: BLE001
-            print("video cover fetch failed", e, flush=True)
+            log.warning("video cover fetch failed: %s", e)
     with tempfile.TemporaryDirectory() as tmp:
         # Up to 3 tries: a script whose voice runs over MAX_SECONDS (or comes back malformed) is rewritten shorter.
         for attempt in range(3):
@@ -310,7 +313,7 @@ def make_video(s: Settings, *, title: str, excerpt: str, body: str, cover_url: s
                 durations, parts = _fit_voice(tmp, parts)
                 break
             except ApiError as e:
-                print(f"blog video attempt {attempt + 1} failed: {e}", flush=True)
+                log.warning("blog video attempt %d failed: %s", attempt + 1, e)
                 if attempt == 2 or not ("too long" in str(e) or "bad video script" in str(e)):
                     raise
         lst = os.path.join(tmp, "list.txt")

@@ -350,7 +350,10 @@ deploy-backend.yml and deploy. Trials of other models: run the index workflow wi
 A third fast provider, next to Groq and Cerebras: `huggingface:<model id>` calls Hugging Face's own OpenAI-compatible
 router (`https://router.huggingface.co/v1`), which can serve a model id from more than one back end (its own
 "Inference Providers"). To pin one, end the model id with `:<provider>` (e.g. `huggingface:Qwen/Qwen4-35B-A3B:featherless-ai`);
-left off, the router chooses. Needs the `HF_API_KEY` repository secret (a Hugging Face access token with Inference
+left off, the router chooses. The quality test allows `huggingface:Qwen/Qwen4-35B-A3B:makora` (the provider Hugging Face's
+price list shows as quickest to the first words, about 0.27 s on 2026-12-10) and `:fastest` (the router picks by speed).
+Hugging Face trials write 6 answers at a time like the other models, not 2 like Groq and Cerebras, because it is billed
+per token with no per-minute limit. Needs the `HF_API_KEY` repository secret (a Hugging Face access token with Inference
 permission, from huggingface.co/settings/tokens) and the "huggingface" switch on in the admin page. The switch is off
 by default, so this provider does nothing until the owner turns it on. It is trial-only like Groq: never used for live visitor
 answers, and `provider_set` refuses to let it (or Groq) be the last provider left on, because only Cerebras, Claude

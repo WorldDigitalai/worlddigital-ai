@@ -2300,7 +2300,9 @@ class Rag:
                     time.sleep(1)
 
         # a handful of questions at a time keeps the whole test under a minute even with 100+ questions
-        trial_fast = bool(model) and model.split(":")[0] in services.FAST_PROVIDERS   # free tiers allow few requests a minute
+        # Groq and Cerebras: free tiers allow few requests a minute, so two at a time. Hugging Face is billed per
+        # token with no such limit, so it runs as many at once as the other models (the speed sample stays one at a time).
+        trial_fast = bool(model) and model.split(":")[0] in services.FAST_PROVIDERS and not model.startswith("huggingface:")
         with concurrent.futures.ThreadPoolExecutor(max_workers=2 if trial_fast else EVAL_WORKERS) as pool:
             answers = list(pool.map(ask, cases))
         for c, (a, ms) in zip(cases, answers):

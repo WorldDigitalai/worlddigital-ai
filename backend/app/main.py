@@ -646,9 +646,10 @@ async def rag_eval(request: Request):
 
 
 EVAL_MODELS = ("groq:openai/gpt-oss-120b", "groq:qwen/qwen3.8-27b", "cerebras:gpt-oss-120b", "cerebras:qwen-3.8-27b",
-               # Hugging Face's router (needs HF_API_KEY and the "huggingface" switch on; see docs/rag.md). No ":provider"
-               # suffix, so the router picks a serving back end itself; its own price is unverified (rag.py FAST_PRICES).
-               "huggingface:Qwen/Qwen4-35B-A3B",
+               # Hugging Face's router (needs HF_API_KEY and the "huggingface" switch on; see docs/rag.md). Without a
+               # suffix the router picks the serving provider itself; ":makora" pins the one its price list shows as
+               # quickest to the first words (about 0.27 s on 2026-12-10), ":fastest" lets the router pick by speed.
+               "huggingface:Qwen/Qwen4-35B-A3B", "huggingface:Qwen/Qwen4-35B-A3B:makora", "huggingface:Qwen/Qwen4-35B-A3B:fastest",
                "claude-haiku-5-5", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5-mini", "gpt-5-nano", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o-mini",
                "@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
 

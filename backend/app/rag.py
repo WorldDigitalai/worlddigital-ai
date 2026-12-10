@@ -1403,9 +1403,9 @@ class Rag:
         except Exception:  # noqa: BLE001
             pass
 
-    def _cache_key(self, question: str, srcs: list[str], filters: dict) -> str:
+    def _cache_key(self, question: str, srcs: list[str], filters: dict, version: str | None = None) -> str:
         norm = " ".join(re.findall(r"[a-z0-9$.]+", question.lower()))
-        raw = json.dumps([self._content_version(), srcs, norm, filters], sort_keys=True)
+        raw = json.dumps([version if version is not None else self._content_version(), srcs, norm, filters], sort_keys=True)
         return hashlib.sha256(raw.encode()).hexdigest()
 
     def answer_stream(self, question: str, k: int | None = None, sources=None, **kw):
@@ -1440,7 +1440,8 @@ class Rag:
         t0 = time.monotonic()
         srcs = self._sources(sources, allow_internal)
         filters = {"types": types, "categories": categories, "language": language}
-        key = self._cache_key(question, srcs, filters) if public else None
+        version = self._content_version() if public else None
+        key = self._cache_key(question, srcs, filters, version=version) if public else None
         qvec = None
         check_only = getattr(self._local, "ready_check", False)  # quality test: match by meaning only, store nothing
         related: list[str] = []
@@ -1612,23 +1613,24 @@ class Rag:
             self._bulk("bulk_answer")
         if first_ms is not None:
             self._metric("first_words", first_ms)
-        if key and text and not check_only:
+        if key and text and not check_only and version == self._content_version():
             try:
                 if qvec is None and not any(filters.values()):
                     qvec = self._query_vector(" ".join(question.split())[:500], EMBED_MODEL, False)
                 self.answers.replace_one({"_id": key}, {"_id": key, "q": question[:300], "answer": text, "sources": srcl,
                                                        "covered": covered, "undocumented": undoc, "at": now(), "related": related,
-                                                       "v": self._content_version(), "src": srcs,
+                                                       "v": version, "src": srcs,
                                                        **({"qv": array("f", qvec).tobytes()} if qvec else {})}, upsert=True)   # compact: 6 KB, not ~20 KB as a list
                 if qvec:   # this instance sees its own new answer at once (others within READY_CACHE_S)
                     row = self._ready_row({"_id": key, "q": question[:300], "answer": text, "sources": srcl, "covered": covered,
                                            "undocumented": undoc, "related": related}, qvec)
                     with _ready_lock:
-                        c = _ready_cache.get((self._content_version(), tuple(srcs)))
+                        c = _ready_cache.get((version, tuple(srcs)))
                         if c:
                             c["rows"] = [r for r in c["rows"] if r["d"].get("_id") != key] + [row]
-            except Exception:  # noqa: BLE001  the cache is an extra
-                pass
+            except Exception as e:  # noqa: BLE001  the cache is an extra
+                log.warning("ready answer write failed (%s)", type(e).__name__)
+                self._metric("ready_write_error", 0)
         yield {"type": "done", "sources": srcl, "covered": covered, "undocumented": undoc, "cached": False, "related": related,
                "ungrounded": ungrounded, "ms": ms, "first_ms": first_ms, "search_ms": search_ms, "timing": dict(getattr(self._local, "timing", {})), "hits": hits}
 
@@ -2036,6 +2038,7 @@ class Rag:
                     errors += 1
         archived = self.ready_trim()
         return {"questions": len(qs), "prepared": done - cached, "already_ready": cached, "left": left, "errors": errors,
+                "ready_count": self.answers.count_documents({"v": self._content_version(), "qv": {"$exists": True}}),
                 "paused_for_today": paused["v"], "openai_today": self.openai_daily(), "archived": archived, "ms": _ms(t0)}
 
     def _page_demand(self, days: int = 60) -> dict:

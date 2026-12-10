@@ -351,14 +351,15 @@ A third fast provider, next to Groq and Cerebras: `huggingface:<model id>` calls
 router (`https://router.huggingface.co/v1`), which can serve a model id from more than one back end (its own
 "Inference Providers"). To pin one, end the model id with `:<provider>` (e.g. `huggingface:Qwen/Qwen4-35B-A3B:featherless-ai`);
 left off, the router chooses. Needs the `HF_API_KEY` repository secret (a Hugging Face access token with Inference
-permission, from huggingface.co/settings/tokens) and the "huggingface" switch on in the admin page — both are unset,
-so this provider does nothing until the owner turns it on. It is trial-only like Groq: never used for live visitor
+permission, from huggingface.co/settings/tokens) and the "huggingface" switch on in the admin page. The switch is off
+by default, so this provider does nothing until the owner turns it on. It is trial-only like Groq: never used for live visitor
 answers, and `provider_set` refuses to let it (or Groq) be the last provider left on, because only Cerebras, Claude
 and OpenAI count as live answer writers (`AI_PROVIDERS`). `HF_BUDGET_USD` caps its total spend the same way Cerebras's
-does (0 = never used). `HF_PRICE_IN` / `HF_PRICE_OUT` (defaults 0.24 / 2.20 per million tokens) are **not** a checked
-price list — Hugging Face doesn't publish one of its own and third-party quotes for Qwen4-35B-A3B disagreed by about
-4x when this was added (2026-12-10) — so check the real rate for whichever back end is serving the model before
-relying on the spend total.
+does (0 = never used). `HF_PRICE_IN` / `HF_PRICE_OUT` (defaults 0.06 / 0.36 per million tokens) are the highest
+price any of the six providers serving Qwen4-35B-A3B lists in Hugging Face's own price list (`router.huggingface.co/v1/models`,
+checked 2026-12-10). Hugging Face charges the provider's price with no markup. For another model, check its
+price there first. (The first $5 test on 2026-12-10 was counted at the older 0.24 / 2.20 estimate, so its spend total
+is about 4x what Hugging Face actually charged.)
 
 ## Cerebras spending cap
 

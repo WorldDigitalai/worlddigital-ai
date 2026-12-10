@@ -353,7 +353,8 @@ router (`https://router.huggingface.co/v1`), which can serve a model id from mor
 left off, the router chooses. The quality test allows `huggingface:Qwen/Qwen4-35B-A3B:makora` (the provider Hugging Face's
 price list shows as quickest to the first words, about 0.27 s on 2026-12-10) and `:fastest` (the router picks by speed).
 Hugging Face trials write 6 answers at a time like the other models, not 2 like Groq and Cerebras, because it is billed
-per token with no per-minute limit. Needs the `HF_API_KEY` repository secret (a Hugging Face access token with Inference
+per token rather than held to a free tier's per-minute limit. A busy provider can still refuse requests for a while
+("temporarily rate-limited upstream", HTTP 429): a trial then shows errors that are not the model's fault. Needs the `HF_API_KEY` repository secret (a Hugging Face access token with Inference
 permission, from huggingface.co/settings/tokens) and the "huggingface" switch on in the admin page. The switch is off
 by default, so this provider does nothing until the owner turns it on. It is trial-only like Groq: never used for live visitor
 answers, and `provider_set` refuses to let it (or Groq) be the last provider left on, because only Cerebras, Claude
@@ -361,8 +362,15 @@ and OpenAI count as live answer writers (`AI_PROVIDERS`). `HF_BUDGET_USD` caps i
 does (0 = never used). `HF_PRICE_IN` / `HF_PRICE_OUT` (defaults 0.06 / 0.36 per million tokens) are the highest
 price any of the six providers serving Qwen4-35B-A3B lists in Hugging Face's own price list (`router.huggingface.co/v1/models`,
 checked 2026-12-10). Hugging Face charges the provider's price with no markup. For another model, check its
-price there first. (The first $5 test on 2026-12-10 was counted at the older 0.24 / 2.20 estimate, so its spend total
-is about 4x what Hugging Face actually charged.)
+price there first. (The first $5 test on 2026-12-10 was partly counted at the older 0.24 / 2.20 estimate, so its spend
+counter reads about 2.6 times what Hugging Face actually charged.)
+
+Result of that test (2026-12-10, about 7,400 answers, Qwen4-35B-A3B, one question at a time for speed): with the
+site's normal search it passed 99% of the questions it answered, as well as the live model. Its speed depended on how
+busy the provider was. Pinned to Makora and quiet: about 0.6 s to the first words and 1 s to the full answer
+(0.3 s / 0.7 s with keyword-only search). Busy: 1.6 to 2.6 s to the first words, and for about 10 minutes Makora refused
+up to a third of the requests. Keyword-only search missed 15 or 16 of the 138 questions in every round, so the site's
+normal search (about 0.25 s) is worth keeping.
 
 ## Cerebras spending cap
 

@@ -948,6 +948,9 @@ def test_huggingface_provider_is_off_and_uncapped_until_the_owner_turns_it_on(en
     # turning it on is allowed (it is not one of the "last live provider" guards: those are cerebras/claude/openai)
     assert rg.provider_set("huggingface", True)["providers"]
     rg.provider_set("huggingface", False)
+    # a trial may pin one of the router's serving providers (or its speed policy); the suffix stays part of the model id
+    for pinned in ("huggingface:Qwen/Qwen4-35B-A3B:makora", "huggingface:Qwen/Qwen4-35B-A3B:fastest"):
+        assert pinned in main.EVAL_MODELS and rag_mod.Rag.provider_of(pinned) == "huggingface"
 
 
 def test_live_answer_chain_fast_then_claude_then_openai(env, monkeypatch):

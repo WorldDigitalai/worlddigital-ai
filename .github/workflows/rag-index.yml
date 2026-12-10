@@ -31,6 +31,9 @@ on:
       answer_tier:
         description: "Optional: OpenAI service tier for the quality test, e.g. priority (does not change the site)"
         default: ""
+concurrency:
+  group: worlddigital-rag-index
+  cancel-in-progress: false
 permissions:
   contents: read
   id-token: write   # only used to get a short-lived Claude token when answer_model is a claude-* model
@@ -120,9 +123,16 @@ jobs:
               wc=$(curl -s -o warm.json -w "%{http_code}" -X POST "$API/api/admin/rag/warm" -H "x-internal-token: $TOKEN" --max-time 290 || true)
               echo "ready answers, round $i: HTTP $wc $(head -c 300 warm.json 2>/dev/null)"
               [ "$wc" = "200" ] || { sleep 20; continue; }   # a slow round: what it prepared is kept, the next round carries on
+              if [ "$(jq -r '.paused_for_today // false' warm.json)" = "true" ]; then
+                echo "::warning::Ready-answer preparation paused by provider controls or daily quota; remaining work will resume in the next run."
+                break
+              fi
               [ "$(jq -r '.left // 0' warm.json)" != "0" ] || break
             done
             echo "::notice title=Ready answers prepared::HTTP $wc $(head -c 300 warm.json)"
+            if [ "$wc" = "200" ] && [ "$(jq -r '.ready_count // -1' warm.json)" = "0" ]; then
+              echo "::warning::No vector-ready answers for the current content version; check embedding availability, cache writes and provider quotas."
+            fi
           fi
           code=$(curl -s -o ev.json -w "%{http_code}" -X POST "$API/api/admin/rag/eval" -H "x-internal-token: $TOKEN" -H "x-claude-token: $CT" -H "content-type: application/json" -d "{\"model\": \"${{ inputs.answer_model }}\", \"tier\": \"${{ inputs.answer_tier }}\", \"limit\": \"${{ inputs.eval_limit }}\", \"retrieval\": \"${{ inputs.answer_retrieval }}\"}" --max-time 290)
           # 429 = today's test budget is already spent (the owner's own quality test uses it): skip, do not fail the job

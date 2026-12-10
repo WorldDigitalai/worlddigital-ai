@@ -27,6 +27,7 @@ SIZES = [  # name, width, height, touch
     ("laptop", 1280, 800, False), ("desktop", 1440, 900, False), ("desktop-wide", 1920, 1080, False),
 ]
 
+# Tap targets get 0.01 px of slack: a 24 px link inside a moving element can measure 23.9999 px (floating point).
 PROBE = r"""(touch) => {
   const de = document.documentElement, W = de.clientWidth, out = {};
   out.overflow = de.scrollWidth > W + 1 ? de.scrollWidth - W : 0;
@@ -40,7 +41,7 @@ PROBE = r"""(touch) => {
   if (touch) {
     out.smallTaps = [...document.querySelectorAll('a[href],button,input,select,textarea,summary')].filter(e => {
       if (!vis(e) || e.closest('p,li,td,small,figcaption,.crumbs,.rp-fine,.agree-note')) return false;
-      const r = e.getBoundingClientRect(); return r.height < 24 || r.width < 24; })
+      const r = e.getBoundingClientRect(); return r.height < 23.99 || r.width < 23.99; })
       .slice(0, 5).map(e => ((e.innerText || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 30)) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height));
   } else out.smallTaps = [];
   out.tinyText = [...document.querySelectorAll('p,li,span,a,label,small,td,figcaption,summary')].filter(e => vis(e) && e.childNodes.length &&
@@ -79,7 +80,8 @@ async def run(base, shots):
                 try:
                     await page.goto(base.rstrip("/") + path, wait_until="load", timeout=60000)
                     await page.wait_for_timeout(800)
-                    await page.evaluate("document.querySelectorAll('.reveal').forEach(e=>e.classList.add('in'))")
+                    # show the fade-in sections at once: measuring during their 0.45 s slide read a 24 px link as 23.9999 px
+                    await page.evaluate("document.querySelectorAll('.reveal').forEach(e=>{e.style.transition='none';e.classList.add('in')})")
                     await page.wait_for_timeout(300)
                     r = await page.evaluate(PROBE, touch)
                 except Exception as err:  # a page that fails to load is itself a problem; keep checking the rest

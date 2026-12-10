@@ -7,8 +7,10 @@ const SITE = 'https://worlddigital.ai';
 
 // One group only: crawlers that find a group naming them ignore the "*" group,
 // so listing AI bots in their own groups would let them into /dashboard etc.
+// Only directives Lighthouse accepts (test/robots.test.mjs): it counts any other line, Content-Signal included,
+// as a robots.txt error, which cost every page 8 SEO points in PageSpeed Insights.
 export const ROBOTS = `# worlddigital.ai — WorldDigital.ai Corporation LLC
-# Search engines and AI assistants are welcome to crawl the public site.
+# Search engines and AI assistants are welcome to crawl the public site, and to use it for answers and training.
 # Private app areas (dashboard, account, checkout, API) are off limits to every crawler.
 
 User-agent: *
@@ -29,8 +31,6 @@ User-agent: PerplexityBot
 User-agent: Perplexity-User
 User-agent: DuckAssistBot
 User-agent: MistralAI-User
-# Content Signals (contentsignals.org): search engines, AI answers and AI training may all use this public content.
-Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 Disallow: /admin/
 Disallow: /dashboard/

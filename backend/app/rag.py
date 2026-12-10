@@ -97,7 +97,7 @@ FAST_PRICES = {"cerebras": (float(os.environ.get("CEREBRAS_PRICE_IN", "0.99")), 
                "groq": (float(os.environ.get("GROQ_PRICE_IN", "1")), float(os.environ.get("GROQ_PRICE_OUT", "1")))}
 # Claude Haiku 5.5: $0.10 in / $0.50 out per million tokens for prompts up to 100K (checked 2026-11-20); answer prompts are ~2K tokens
 CLAUDE_PRICES = (float(os.environ.get("CLAUDE_PRICE_IN", "0.10")), float(os.environ.get("CLAUDE_PRICE_OUT", "0.50")))
-FAST_RESERVE_USD = 0.01   # stop slightly early so answers already in flight cannot run past the cap
+FAST_RESERVE_USD = 0.01   # minimum per-call reservation, held atomically across server instances
 PREPARED_PER_PAGE = int(os.environ.get("RAG_PREPARED_PER_PAGE", "15"))   # likely visitor questions written per page (0 = off)
 READY_CACHE_S, READY_MAX = 45, 4000        # in-memory copy of the ready answers' question vectors
 PREFIX_DIMS, PREFILTER_OVER, PREFILTER_KEEP = 256, 150, 40
@@ -754,14 +754,50 @@ class Rag:
         d = self.meta.find_one({"_id": f"spend:{provider}"}) or {}
         cap = self.cap(provider)
         usd = round(float(d.get("usd") or 0), 4)
-        return {"provider": provider, "spent_usd": usd, "cap_usd": cap, "left_usd": round(max(cap - usd, 0), 4),
+        reserved = round(max(float(d.get("reserved_usd") or 0), 0), 4)
+        return {"provider": provider, "spent_usd": usd, "cap_usd": cap, "left_usd": round(max(cap - usd - reserved, 0), 4),
+                "reserved_usd": reserved,
                 "answers": int(d.get("answers") or 0), "input_tokens": int(d.get("in") or 0), "output_tokens": int(d.get("out") or 0),
                 "since": d.get("since"), "price_per_million": CLAUDE_PRICES if provider == "claude" else FAST_PRICES.get(provider)}
+
+    def _reserved_provider_stream(self, provider: str, make_stream, *, system: str, user: str, max_tokens: int):
+        """Reserve estimated upper-bound spend atomically before calling a capped provider.
+
+        Release only after usage accounting finishes. A process crash leaves a conservative
+        reservation for operator reconciliation, rather than silently allowing more spend.
+        Actual prices and token counts still need reconciliation with provider invoices.
+        """
+        cap = self.cap(provider)
+        if provider == "claude" and cap <= 0:
+            yield from make_stream()
+            return
+        prices = CLAUDE_PRICES if provider == "claude" else FAST_PRICES[provider]
+        # UTF-8 byte length bounds ordinary text tokens conservatively; add message overhead
+        # and room for reasoning tokens on fast inference models.
+        reserve = max(FAST_RESERVE_USD, ((len((system + user).encode("utf-8")) + 256) * prices[0]
+                                       + (max_tokens + (500 if provider != "claude" else 0)) * prices[1]) / 1e6)
+        did = f"spend:{provider}"
+        self.meta.update_one({"_id": did}, {"$setOnInsert": {"since": now(), "usd": 0.0, "reserved_usd": 0.0}}, upsert=True)
+        got = self.meta.find_one_and_update(
+            {"_id": did, "$expr": {"$lt": [{"$add": [{"$ifNull": ["$usd", 0]}, {"$ifNull": ["$reserved_usd", 0]}, reserve]}, cap]}},
+            {"$inc": {"reserved_usd": reserve}})
+        if got is None:
+            self._metric(f"{provider}_cap_reached", 0)
+            raise _quiet(ApiError(f"{provider} spending cap reached or reserved", 503,
+                                  "The answer model has reached its spending cap."))
+        try:
+            yield from make_stream()
+        finally:
+            try:
+                self.meta.update_one({"_id": did}, {"$inc": {"reserved_usd": -reserve}})
+            except Exception as e:  # noqa: BLE001  fail closed; reconcile a stranded reservation
+                log.warning("provider reservation release failed (%s)", type(e).__name__)
+                self._metric("reservation_release_error", 0)
 
     def _fast_budget_check(self, model: str) -> None:
         p = self._fast_provider(model)
         sp = self.fast_spend(p)
-        if sp["spent_usd"] + FAST_RESERVE_USD >= sp["cap_usd"]:
+        if sp["spent_usd"] + sp["reserved_usd"] + FAST_RESERVE_USD >= sp["cap_usd"]:
             self._metric(f"{p}_cap_reached", 0)
             raise _quiet(ApiError(f"{p} spending cap reached: ${sp['spent_usd']:.2f} of ${sp['cap_usd']:.2f}", 503,
                                   "The fast answer model has reached its spending cap."))
@@ -788,7 +824,7 @@ class Rag:
         cap = self.cap("claude")
         if cap > 0:
             sp = self.fast_spend("claude")
-            if sp["spent_usd"] + FAST_RESERVE_USD >= cap:
+            if sp["spent_usd"] + sp["reserved_usd"] + FAST_RESERVE_USD >= cap:
                 self._metric("claude_cap_reached", 0)
                 raise _quiet(ApiError(f"claude spending cap reached: ${sp['spent_usd']:.2f} of ${cap:.2f}", 503,
                                       "The Claude model has reached its spending cap."))
@@ -1519,16 +1555,18 @@ class Rag:
             if m and m.startswith("@cf/"):
                 return workers_stream(self.s, system=system, user=user, model=m, max_tokens=self.ANSWER_TOKENS)
             if m and m.split(":")[0] in services.FAST_PROVIDERS:
-                self._fast_budget_check(m)   # over its spending cap: refused here, so the next model in the chain answers
                 # live: give up fast (no waiting on a rate limit, no stalled start) so the next model takes over;
                 # a trial of exactly this model waits and retries instead, to measure the model itself
-                return services.fast_stream(self.s, system=system, user=user, model=m, max_tokens=self.ANSWER_TOKENS, feature="rag.answer",
-                                            key=trial_key, retries=3 if model else 0, on_usage=self._fast_spend,
-                                            timeout=60 if model else httpx.Timeout(10, connect=1.5, read=FAST_STALL_S))
+                return self._reserved_provider_stream(self._fast_provider(m), lambda: services.fast_stream(
+                    self.s, system=system, user=user, model=m, max_tokens=self.ANSWER_TOKENS, feature="rag.answer",
+                    key=trial_key, retries=3 if model else 0, on_usage=self._fast_spend,
+                    timeout=60 if model else httpx.Timeout(10, connect=1.5, read=FAST_STALL_S)),
+                    system=system, user=user, max_tokens=self.ANSWER_TOKENS)
             if m and m.startswith("claude-"):
-                self._claude_budget_check()
-                return services.claude_stream(self.s, system=system, user=user, model=m, max_tokens=self.ANSWER_TOKENS,
-                                              feature="rag.answer", key=trial_key, on_usage=self._claude_spend)
+                return self._reserved_provider_stream("claude", lambda: services.claude_stream(
+                    self.s, system=system, user=user, model=m, max_tokens=self.ANSWER_TOKENS,
+                    feature="rag.answer", key=trial_key, on_usage=self._claude_spend),
+                    system=system, user=user, max_tokens=self.ANSWER_TOKENS)
             if self._is_openai(m):
                 self._openai_take(self._openai_kind(public))   # daily OpenAI limits: bulk 3000, tests 500, backup 200
             return openai_stream(self.s, system=system, user=user, max_tokens=self.ANSWER_TOKENS, feature="rag.answer", model=m or None, tier=tier)
@@ -1829,9 +1867,9 @@ class Rag:
                   "Keep the meaning, facts, names, numbers, prices, URLs and tone exactly as written. Do not add, remove or invent information. "
                   "Do not add greetings, notes or quotation marks. Reply with the corrected text only.")
         try:
-            self._claude_budget_check()
-            out = "".join(services.claude_stream(self.s, system=system, user=text, model=FIX_MODEL, max_tokens=700, timeout=25,
-                                                 feature="fix_grammar", on_usage=self._claude_spend)).strip()
+            out = "".join(self._reserved_provider_stream("claude", lambda: services.claude_stream(
+                self.s, system=system, user=text, model=FIX_MODEL, max_tokens=700, timeout=25,
+                feature="fix_grammar", on_usage=self._claude_spend), system=system, user=text, max_tokens=700)).strip()
         except Exception:  # noqa: BLE001  Claude is down, slow or at its cap: the same copy edit on the OpenAI model that answers visitors
             out = "".join(services.openai_stream(self.s, system=system, user=text, max_tokens=700, temperature=0.2,
                                                  timeout=25, feature="fix_grammar")).strip()

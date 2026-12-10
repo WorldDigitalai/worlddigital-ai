@@ -1020,6 +1020,22 @@ def test_cerebras_spending_cap_counts_every_call_and_falls_back(env, monkeypatch
     assert len(calls) == n
 
 
+def test_concurrent_provider_reservation_rejects_second_call(env, monkeypatch):
+    from app import main
+    r = main.rag()
+    monkeypatch.setattr(r, "cap", lambda provider: 0.015)
+    make = lambda: iter(["first", "second"])  # noqa: E731
+    first = r._reserved_provider_stream("cerebras", make, system="s", user="q", max_tokens=20)
+    assert next(first) == "first"
+    assert r.fast_spend("cerebras")["reserved_usd"] == 0.01
+    second = r._reserved_provider_stream("cerebras", make, system="s", user="q", max_tokens=20)
+    with pytest.raises(rag_mod.ApiError, match="spending cap"):
+        next(second)
+    first.close()
+    assert r.fast_spend("cerebras")["reserved_usd"] == 0
+    assert list(r._reserved_provider_stream("cerebras", make, system="s", user="q", max_tokens=20)) == ["first", "second"]
+
+
 def test_approved_answer_page_options_and_fix_grammar(env, monkeypatch):
     c, w = env
     c.post("/api/admin/rag/index", headers=H, json={})

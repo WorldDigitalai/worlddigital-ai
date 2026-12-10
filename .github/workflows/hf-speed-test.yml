@@ -38,7 +38,7 @@ jobs:
         env:
           HF_KEY: ${{ secrets.HF_API_KEY }}
         run: |
-          python3 - <<'PY'
+          python3 -u - <<'PY'   # -u: each round's line reaches the log at once (and survives a cancel)
           import json, os, sys, time, urllib.error, urllib.request
 
           API, TOKEN, MODEL = os.environ["API"], os.environ["TOKEN"], os.environ["MODEL"]

@@ -96,12 +96,11 @@ FAST_BUDGET_USD = {"cerebras": float(os.environ.get("CEREBRAS_BUDGET_USD", "0") 
                    "huggingface": float(os.environ.get("HF_BUDGET_USD", "0") or 0)}
 FAST_PRICES = {"cerebras": (float(os.environ.get("CEREBRAS_PRICE_IN", "0.99")), float(os.environ.get("CEREBRAS_PRICE_OUT", "1.49"))),
                "groq": (float(os.environ.get("GROQ_PRICE_IN", "1")), float(os.environ.get("GROQ_PRICE_OUT", "1"))),
-               # NOT checked against a real price list (unlike the two above): Hugging Face's router can serve a
-               # given model from more than one backend and does not publish its own per-token rate, so this is the
-               # higher of two conflicting third-party quotes found for Qwen4-35B-A3B on 2026-12-10, used only so a
-               # missing usage report is never counted as free. Before relying on it, check the real rate for
-               # whichever backend the router is using and set HF_PRICE_IN / HF_PRICE_OUT.
-               "huggingface": (float(os.environ.get("HF_PRICE_IN", "0.24")), float(os.environ.get("HF_PRICE_OUT", "2.20")))}
+               # Hugging Face's router charges the serving provider's own price with no markup. Its price list
+               # (router /v1/models, checked 2026-12-10) has six providers for Qwen4-35B-A3B at $0.04-0.06 in and
+               # $0.30-0.36 out per million tokens. The highest is used, so spend is never undercounted whichever
+               # provider the router picks. For another model, check its price there and set HF_PRICE_IN / HF_PRICE_OUT.
+               "huggingface": (float(os.environ.get("HF_PRICE_IN", "0.06")), float(os.environ.get("HF_PRICE_OUT", "0.36")))}
 # Claude Haiku 5.5: $0.10 in / $0.50 out per million tokens for prompts up to 100K (checked 2026-11-20); answer prompts are ~2K tokens
 CLAUDE_PRICES = (float(os.environ.get("CLAUDE_PRICE_IN", "0.10")), float(os.environ.get("CLAUDE_PRICE_OUT", "0.50")))
 FAST_RESERVE_USD = 0.01   # minimum per-call reservation, held atomically across server instances

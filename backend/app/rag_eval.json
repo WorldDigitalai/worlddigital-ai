@@ -853,10 +853,12 @@
  {
   "q": "Does WorldDigital.ai keep my Google Ads account in my name?",
   "expect": [
-   "name|yes|own"
+   "client|customer|your",
+   "name|ownership|own"
   ],
   "urls": [
    "webfx-vs-scorpion",
+   "/google-ads-agency",
    "/help",
    "/services"
   ],

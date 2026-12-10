@@ -122,14 +122,19 @@ def openai_stream(s: Settings, *, system: str, user: str, max_tokens: int = 500,
     raise ApiError("OpenAI stream failed", 502)
 
 
-FAST_PROVIDERS = {"groq": ("https://api.groq.com/openai/v1", "groq_api_key"), "cerebras": ("https://api.cerebras.ai/v1", "cerebras_api_key")}
+FAST_PROVIDERS = {"groq": ("https://api.groq.com/openai/v1", "groq_api_key"), "cerebras": ("https://api.cerebras.ai/v1", "cerebras_api_key"),
+                  # Hugging Face's own router (not a single inference back end): it picks a serving provider for
+                  # whichever model id is given, or a specific one if the id ends ":<provider>" (e.g. ":featherless-ai").
+                  # Off by default (see rag.py SWITCH_DEFAULTS) until HF_API_KEY is set and the admin page turns it on.
+                  "huggingface": ("https://router.huggingface.co/v1", "huggingface_api_key")}
 
 
 def fast_stream(s: Settings, *, system: str, user: str, model: str, max_tokens: int = 500, key: str | None = None,
                 timeout=60, feature: str | None = None, retries: int = 0, on_usage=None):
-    """Yields answer text from a fast-inference provider with an OpenAI-style API. `model` is "groq:<model id>" or
-    "cerebras:<model id>". Reasoning is kept as low as the model allows and never shown: gpt-oss models cannot switch
-    it off (effort "low", with room for it in the token limit); qwen models run with reasoning off."""
+    """Yields answer text from a fast-inference provider with an OpenAI-style API. `model` is "groq:<model id>",
+    "cerebras:<model id>" or "huggingface:<model id>" (the model id may itself end ":<provider>" for HF's router).
+    Reasoning is kept as low as the model allows and never shown: gpt-oss models cannot switch it off (effort "low",
+    with room for it in the token limit); qwen models run with reasoning off."""
     feature = feature or _caller()
     provider, _, mid = model.partition(":")
     if provider not in FAST_PROVIDERS or not mid:

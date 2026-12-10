@@ -342,7 +342,23 @@ errors, is rate-limited or sends nothing for `RAG_FAST_STALL_S` (1.2 s) before w
 `RAG_ANSWER_FALLBACK` are tried in order (now `claude-haiku-5-5`), then the OpenAI model. Each fallback is counted
 (`answer_fallback` in the daily metrics). Ready answers are prepared in bulk by `RAG_WARM_MODEL` (`claude-haiku-5-5`), so the
 fast provider's allowance is kept for visitors. To go back to Claude only: set `RAG_ANSWER_MODEL=claude-haiku-5-5` in
-deploy-backend.yml and deploy. Trials of other models: run the index workflow with `answer_model` (`groq:<id>`, `cerebras:<id>`).
+deploy-backend.yml and deploy. Trials of other models: run the index workflow with `answer_model` (`groq:<id>`,
+`cerebras:<id>`, `huggingface:<id>`, e.g. `huggingface:Qwen/Qwen4-35B-A3B`).
+
+## Hugging Face router (trial only, off by default)
+
+A third fast provider, next to Groq and Cerebras: `huggingface:<model id>` calls Hugging Face's own OpenAI-compatible
+router (`https://router.huggingface.co/v1`), which can serve a model id from more than one back end (its own
+"Inference Providers"). To pin one, end the model id with `:<provider>` (e.g. `huggingface:Qwen/Qwen4-35B-A3B:featherless-ai`);
+left off, the router chooses. Needs the `HF_API_KEY` repository secret (a Hugging Face access token with Inference
+permission, from huggingface.co/settings/tokens) and the "huggingface" switch on in the admin page — both are unset,
+so this provider does nothing until the owner turns it on. It is trial-only like Groq: never used for live visitor
+answers, and `provider_set` refuses to let it (or Groq) be the last provider left on, because only Cerebras, Claude
+and OpenAI count as live answer writers (`AI_PROVIDERS`). `HF_BUDGET_USD` caps its total spend the same way Cerebras's
+does (0 = never used). `HF_PRICE_IN` / `HF_PRICE_OUT` (defaults 0.24 / 2.20 per million tokens) are **not** a checked
+price list — Hugging Face doesn't publish one of its own and third-party quotes for Qwen4-35B-A3B disagreed by about
+4x when this was added (2026-12-10) — so check the real rate for whichever back end is serving the model before
+relying on the spend total.
 
 ## Cerebras spending cap
 

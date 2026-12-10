@@ -289,6 +289,7 @@ REGISTRY = [
     {"id": "claude", "name": "Claude (Anthropic)", "group": "AI providers", "fn": ai_usage, "shared": "ai", "metrics": AI_METRICS("claude"), "needs": []},
     {"id": "cerebras", "name": "Cerebras", "group": "AI providers", "fn": ai_usage, "shared": "ai", "metrics": AI_METRICS("cerebras"), "needs": []},
     {"id": "groq", "name": "Groq", "group": "AI providers", "fn": ai_usage, "shared": "ai", "metrics": AI_METRICS("groq"), "needs": []},
+    {"id": "huggingface", "name": "Hugging Face (router)", "group": "AI providers", "fn": ai_usage, "shared": "ai", "metrics": AI_METRICS("huggingface"), "needs": []},
     {"id": "openai_billing", "name": "OpenAI billing (provider-reported)", "group": "AI providers", "fn": openai_billing, "metrics": [("billed_usd", "Billed", "usd", "sum")], "needs": ["OPENAI_ADMIN_KEY"]},
     {"id": "anthropic_billing", "name": "Anthropic billing (provider-reported)", "group": "AI providers", "fn": anthropic_billing, "metrics": [("billed_usd", "Billed", "usd", "sum")], "needs": ["ANTHROPIC_ADMIN_KEY"]},
     {"id": "stripe", "hidden": True, "name": "Stripe", "group": "Revenue", "fn": stripe, "metrics": [("revenue_usd", "Revenue", "usd", "sum"), ("payments", "Payments", "n", "sum"), ("refunded_usd", "Refunded", "usd", "sum"), ("balance_available_usd", "Available balance", "usd", "latest")], "needs": ["STRIPE_SECRET_KEY"]},

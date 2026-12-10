@@ -930,9 +930,24 @@ def test_fast_stream_shapes_requests_and_reads_only_the_answer(monkeypatch):
     assert seen["b"]["max_completion_tokens"] == 950 and seen["h"] == {"Authorization": "Bearer k1"} and seen["usage"]["completion_tokens"] == 4
     "".join(services.fast_stream(s, system="s", user="q", model="cerebras:qwen-3.8-27b", key="k2", max_tokens=450, feature="t"))
     assert seen["u"].startswith("https://api.cerebras.ai/v1/") and seen["b"]["reasoning_effort"] == "none" and "include_reasoning" not in seen["b"]
+    "".join(services.fast_stream(s, system="s", user="q", model="huggingface:Qwen/Qwen4-35B-A3B:featherless-ai", key="k3", max_tokens=450, feature="t"))
+    assert seen["u"] == "https://router.huggingface.co/v1/chat/completions"
+    assert seen["b"]["model"] == "Qwen/Qwen4-35B-A3B:featherless-ai" and seen["b"]["reasoning_effort"] == "none"  # provider-pin kept, not treated as a second split
     for bad in ("other:model", "groq:"):
         with pytest.raises(services.ApiError):
             "".join(services.fast_stream(s, system="s", user="q", model=bad, key="k", feature="t"))
+
+
+def test_huggingface_provider_is_off_and_uncapped_until_the_owner_turns_it_on(env):
+    """New provider, same inert defaults as Groq: recognised, but switched off and $0 capped until configured."""
+    assert rag_mod.Rag.provider_of("huggingface:Qwen/Qwen4-35B-A3B") == "huggingface"
+    rg = rag_mod.Rag(main.settings(), db())
+    state = rg.provider_state()
+    row = next(p for p in state["providers"] if p["id"] == "huggingface")
+    assert row["on"] is False and row["cap"] == 0 and state["caps"]["huggingface"] == 0
+    # turning it on is allowed (it is not one of the "last live provider" guards: those are cerebras/claude/openai)
+    assert rg.provider_set("huggingface", True)["providers"]
+    rg.provider_set("huggingface", False)
 
 
 def test_live_answer_chain_fast_then_claude_then_openai(env, monkeypatch):

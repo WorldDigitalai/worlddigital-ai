@@ -107,7 +107,7 @@ jobs:
       - name: Answer-quality test
         env:
           CLAUDE_KEY: ${{ startsWith(inputs.answer_model, 'claude-') && secrets.ANTHROPIC_API_KEY || '' }}
-          FAST_KEY: ${{ startsWith(inputs.answer_model, 'groq:') && secrets.GROQ_API_KEY || startsWith(inputs.answer_model, 'cerebras:') && secrets.CEREBRAS_API_KEY || '' }}
+          FAST_KEY: ${{ startsWith(inputs.answer_model, 'groq:') && secrets.GROQ_API_KEY || startsWith(inputs.answer_model, 'cerebras:') && secrets.CEREBRAS_API_KEY || startsWith(inputs.answer_model, 'huggingface:') && secrets.HF_API_KEY || '' }}
         run: |
           CT="${CLAUDE_TOKEN:-}"; [ -n "$CLAUDE_KEY" ] && CT="$(printf %s "$CLAUDE_KEY" | tr -d '[:space:]')|$CLAUDE_WORKSPACE"
           [ -n "$FAST_KEY" ] && CT="$(printf %s "$FAST_KEY" | tr -d '[:space:]')"

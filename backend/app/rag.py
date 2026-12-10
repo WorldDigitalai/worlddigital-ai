@@ -66,8 +66,8 @@ _SW_CACHE: list = [None]   # (time, settings), shared by every Rag object on thi
 _FAILS: dict = {}           # provider -> failures in a row on this server
 TRIP_AFTER, TRIP_S = 3, 600
 AI_PROVIDERS = ("cerebras", "claude", "openai")   # answer writers: at least one must stay on
-SWITCHABLE = AI_PROVIDERS + ("groq", "bulk", "live", "archive")   # admin on/off switches: groq = trials only, bulk = nightly answer preparation, live = AI answers for visitors, archive = move extra ready answers out of search
-SWITCH_DEFAULTS = {"cerebras": True, "claude": True, "openai": True, "groq": False, "bulk": True, "live": True, "archive": True}
+SWITCHABLE = AI_PROVIDERS + ("groq", "huggingface", "bulk", "live", "archive")   # admin on/off switches: groq and huggingface = trials only, bulk = nightly answer preparation, live = AI answers for visitors, archive = move extra ready answers out of search
+SWITCH_DEFAULTS = {"cerebras": True, "claude": True, "openai": True, "groq": False, "huggingface": False, "bulk": True, "live": True, "archive": True}
 
 
 def _quiet(e: Exception) -> Exception:
@@ -92,9 +92,16 @@ FAST_STALL_S = float(os.environ.get("RAG_FAST_STALL_S", "1.2"))   # a fast provi
 # Spending caps for paid fast providers, in US dollars across all calls (0 = never used). Prices per million tokens
 # (input, output) from the provider's price list: Cerebras Qwen 3.8 27B $0.99 / $1.49 (checked 2026-11-15).
 FAST_BUDGET_USD = {"cerebras": float(os.environ.get("CEREBRAS_BUDGET_USD", "0") or 0),
-                   "groq": float(os.environ.get("GROQ_BUDGET_USD", "0") or 0)}
+                   "groq": float(os.environ.get("GROQ_BUDGET_USD", "0") or 0),
+                   "huggingface": float(os.environ.get("HF_BUDGET_USD", "0") or 0)}
 FAST_PRICES = {"cerebras": (float(os.environ.get("CEREBRAS_PRICE_IN", "0.99")), float(os.environ.get("CEREBRAS_PRICE_OUT", "1.49"))),
-               "groq": (float(os.environ.get("GROQ_PRICE_IN", "1")), float(os.environ.get("GROQ_PRICE_OUT", "1")))}
+               "groq": (float(os.environ.get("GROQ_PRICE_IN", "1")), float(os.environ.get("GROQ_PRICE_OUT", "1"))),
+               # NOT checked against a real price list (unlike the two above): Hugging Face's router can serve a
+               # given model from more than one backend and does not publish its own per-token rate, so this is the
+               # higher of two conflicting third-party quotes found for Qwen4-35B-A3B on 2026-12-10, used only so a
+               # missing usage report is never counted as free. Before relying on it, check the real rate for
+               # whichever backend the router is using and set HF_PRICE_IN / HF_PRICE_OUT.
+               "huggingface": (float(os.environ.get("HF_PRICE_IN", "0.24")), float(os.environ.get("HF_PRICE_OUT", "2.20")))}
 # Claude Haiku 5.5: $0.10 in / $0.50 out per million tokens for prompts up to 100K (checked 2026-11-20); answer prompts are ~2K tokens
 CLAUDE_PRICES = (float(os.environ.get("CLAUDE_PRICE_IN", "0.10")), float(os.environ.get("CLAUDE_PRICE_OUT", "0.50")))
 FAST_RESERVE_USD = 0.01   # minimum per-call reservation, held atomically across server instances
@@ -645,8 +652,11 @@ class Rag:
 
     def cap(self, name: str) -> float:
         """Spending cap in US dollars: cerebras/groq/claude in total (claude 0 = no limit), openai per day. The admin page value wins over the deploy setting."""
-        default = {"cerebras": FAST_BUDGET_USD["cerebras"], "groq": FAST_BUDGET_USD["groq"], "openai": OPENAI_DAILY_USD,
-                   "claude": float(os.environ.get("CLAUDE_BUDGET_USD", "0") or 0)}.get(name, 0.0)   # claude: 0 = no limit
+        # .get(..., 0.0) on each entry, not just the outer lookup: tests replace FAST_BUDGET_USD with a partial dict
+        # (only the providers that test cares about), so a provider missing from it must default to 0, not KeyError.
+        default = {"cerebras": FAST_BUDGET_USD.get("cerebras", 0.0), "groq": FAST_BUDGET_USD.get("groq", 0.0),
+                   "huggingface": FAST_BUDGET_USD.get("huggingface", 0.0),
+                   "openai": OPENAI_DAILY_USD, "claude": float(os.environ.get("CLAUDE_BUDGET_USD", "0") or 0)}.get(name, 0.0)   # claude: 0 = no limit
         try:
             v = (self._settings()["cfg"].get("caps") or {}).get(name)
             v = float(v) if v is not None else None
@@ -686,7 +696,7 @@ class Rag:
 
     def provider_caps(self, caps: dict) -> dict:
         sets = {}
-        for k in ("cerebras", "openai", "groq", "claude"):
+        for k in ("cerebras", "openai", "groq", "huggingface", "claude"):
             if k in caps:
                 try:
                     v = float(caps[k])
@@ -713,9 +723,9 @@ class Rag:
         sw, out = self.provider_switches(), []
         for p in SWITCHABLE:
             row = {"id": p, "on": sw[p]}
-            if p in AI_PROVIDERS or p == "groq":
+            if p in AI_PROVIDERS or p in ("groq", "huggingface"):
                 row["tripped_until"] = self._tripped(p) or None
-            if p in ("cerebras", "groq", "claude"):
+            if p in ("cerebras", "groq", "huggingface", "claude"):
                 f = self.fast_spend(p)
                 row.update(spent=f["spent_usd"], cap=f["cap_usd"], left=f["left_usd"], unit="total", nocap=(p == "claude" and not f["cap_usd"]))
             elif p == "openai":
@@ -723,7 +733,7 @@ class Rag:
                 row.update(spent=u["spent"], cap=u["cap"], left=u["left"], unit="day")
             out.append(row)
         return {"providers": out, "order": self.answer_order(),
-                "caps": {k: self.cap(k) for k in ("cerebras", "openai", "groq", "claude")}}
+                "caps": {k: self.cap(k) for k in ("cerebras", "openai", "groq", "huggingface", "claude")}}
 
     def _provider_on(self, model: str | None, ignore_trips: bool = False) -> bool:
         p = self.provider_of(model)

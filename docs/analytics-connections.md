@@ -8,7 +8,7 @@ Run the manual workflow **Collect check (connected services)** to print every pr
 
 | Card | GitHub secret(s) | Where to get it |
 |---|---|---|
-| OpenAI, Claude, Cerebras, Groq | none | counted by the site itself |
+| OpenAI, Claude, Cerebras, Groq, Hugging Face | none | counted by the site itself |
 | Stripe, Resend, DataForSEO | already set | |
 | OpenAI billing | `OPENAI_ADMIN_KEY` | platform.openai.com > Settings > Organization > Admin keys |
 | Anthropic billing | `ANTHROPIC_ADMIN_KEY` | console.anthropic.com > Settings > Admin keys (`sk-ant-admin...`) |

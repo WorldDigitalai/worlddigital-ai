@@ -121,7 +121,7 @@ function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null
 b.addEventListener('click',function(){b.disabled=true;b.textContent='Thinking…';o.textContent='';
 var p=el('p','');p.style.whiteSpace='pre-line';var got=false;
 function fail(m){b.disabled=false;b.textContent='Get an AI answer';if(!got){o.textContent='';o.appendChild(el('p','',m||'Could not get an answer right now. Please try again.'))}}
-function sources(d){if(!d.sources||!d.sources.length)return;var ol=el('ol');d.sources.forEach(function(s){var li=el('li'),a=el('a','',s.title||s.url);
+function sources(d){if(!d.sources||!d.sources.length)return;var ol=el('ol');d.sources.forEach(function(s){var li=el('li'),a=el('a','',s.title||s.url);if(s.n)li.value=s.n;
 if(/^https:\\/\\/worlddigital\\.ai(\\/|$)/.test(s.url)){a.href=s.url.replace('https://worlddigital.ai','')||'/'}li.appendChild(a);ol.appendChild(li)});o.appendChild(el('p','','Sources:'));o.appendChild(ol)}
 function send(u,body){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
 function extras(d){var Q=${JSON.stringify(q).replace(/</g, '\\u003c')};

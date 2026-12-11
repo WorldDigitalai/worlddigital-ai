@@ -175,6 +175,156 @@ def ungrounded_figures(answer: str, hits: list[dict], cited: list[int] | None = 
     return bad[:10]
 
 
+# source markers in an answer: "[1]", "[1][3]", "[1, 3]", "[2] [4]" (a run of them on one line, with the spaces before it)
+_CITE_RUN = re.compile(r"([ \t]*)(\[\d{1,2}(?:[ \t]*[,;][ \t]*\d{1,2})*\](?:[ \t]*\[\d{1,2}(?:[ \t]*[,;][ \t]*\d{1,2})*\])*)")
+# the end of streamed text that may still grow into (or continue) such a run: spaces, "[", "[1", "[1,", "[1]"
+_CITE_TAIL = re.compile(r"(?:\s|\[\d{0,2}(?:\s*[,;]\s*\d{0,2})*\]?)*\Z")
+_STOP = frozenset("the and are for from has have how its not our that the their this was what when which who will with "
+                  "you your can does yes any all also more than into about they them there these those been only "
+                  "per each other offer offers offered".split())
+
+
+def _content_words(s: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", str(s or "").lower()) if len(w) > 2 and w not in _STOP}
+
+
+def support(sentence: str, passage: str, figures: bool = True) -> float:
+    """How well a passage backs a sentence, 0 to 1: the share of the sentence's content words it contains, and 0 when
+    it lacks one of the sentence's prices, percentages or durations (unless figures=False). Deterministic, no model call."""
+    figs = {_fig(f) for f in _FIGURE.findall(sentence or "")} if figures else set()
+    if figs and not all(f in _fig(passage or "") for f in figs):
+        return 0.0
+    words = _content_words(_FIGURE.sub(" ", sentence or ""))
+    return round(len(words & _content_words(passage)) / len(words), 3) if words else 1.0
+
+
+def _sentence_before(text: str) -> str:
+    """The sentence a source marker at the end of `text` belongs to ("It costs $9 [1]." and "It costs $9. [1]")."""
+    s = text[-800:].rstrip(" \t.,;:!?")
+    return re.split(r"(?<=[.!?])\s+|\n", s)[-1].strip()
+
+
+class Citations:
+    """Renumbers the model's [n] source markers as the answer streams, so they match the numbered source list shown
+    under it: [1], [2]... in order of first use, one number per page (two passages of one page share it). A marker
+    for a passage that does not exist or is not shown is dropped, [1, 3] becomes [1][3] and repeats like [1][1]
+    collapse. When none of the passages cited for a sentence has its prices, percentages or durations, the shown
+    passage that has them all and shares most of its words is cited instead (cited passages that share at least half
+    of its words stay after it); with no such passage the markers are left as they are."""
+
+    def __init__(self, hits: list[dict], keep=None):
+        self.hits, self.keep = hits, keep or (lambda h: True)
+        self.buf = self.said = ""
+        self.pages: dict[str, int] = {}   # page url -> the number shown for it
+        self.used: list[int] = []         # the passages cited (the model's numbering)
+        self.dropped = self.moved = 0
+
+    def _shown(self, n: int) -> bool:
+        return 0 < n <= len(self.hits) and bool(self.keep(self.hits[n - 1]))
+
+    def _check(self, ns: list[int], sentence: str) -> list[int]:
+        ok = [n for n in dict.fromkeys(ns) if self._shown(n)]
+        self.dropped += len(set(ns)) - len(ok)
+        figs = {_fig(f) for f in _FIGURE.findall(sentence)}
+        text = lambda n: str(self.hits[n - 1].get("text", ""))  # noqa: E731
+        has = lambda n: all(f in _fig(text(n)) for f in figs)  # noqa: E731
+        if not figs or any(has(n) for n in ok):
+            return ok
+        words = lambda n: support(sentence, text(n), figures=False)  # noqa: E731
+        found = [(w, -n, n) for n in range(1, len(self.hits) + 1) if self._shown(n) and has(n) and (w := words(n)) >= 0.34]
+        if not found:
+            return ok
+        better = max(found)[2]
+        self.moved += 1
+        return [better] + [n for n in ok if n != better and words(n) >= 0.5][:2]
+
+    def _render(self, m: re.Match, before: str) -> str:
+        ns = self._check([int(x) for x in re.findall(r"\d{1,2}", m.group(2))], _sentence_before(before))
+        shown: list[int] = []
+        for n in ns:
+            if n not in self.used:
+                self.used.append(n)
+            d = self.pages.setdefault(self.hits[n - 1]["url"], len(self.pages) + 1)
+            if d not in shown:
+                shown.append(d)
+        return m.group(1) + "".join(f"[{d}]" for d in shown) if shown else ""
+
+    def _out(self, s: str) -> str:
+        out, last = [], 0
+        for m in _CITE_RUN.finditer(s):
+            out.append(s[last:m.start()])
+            out.append(self._render(m, self.said + "".join(out)))
+            last = m.end()
+        out.append(s[last:])
+        res = "".join(out)
+        self.said = (self.said + res)[-2000:]
+        return res
+
+    def feed(self, piece: str) -> str:
+        """The part of the text so far that can be shown now (the end is held back while it may be a marker)."""
+        self.buf += piece
+        w = max(0, len(self.buf) - 64)
+        cut = w + _CITE_TAIL.search(self.buf, w).start()
+        out, self.buf = self.buf[:cut], self.buf[cut:]
+        return self._out(out)
+
+    def flush(self) -> str:
+        out, self.buf = self.buf, ""
+        return self._out(out)
+
+    def sources(self) -> list[dict]:
+        title = {}
+        for h in self.hits:
+            title.setdefault(h["url"], h.get("title") or h["url"])
+        return [{"n": d, "title": title[u], "url": u} for u, d in self.pages.items()]
+
+    def supporting(self, text: str, most: int = 3) -> list[dict]:
+        """An answer with no markers: the shown pages that back it (most first), not every retrieved page."""
+        if len(_content_words(text)) < 3:   # "Yes." alone: the best retrieved page
+            first = next((h for h in self.hits if self.keep(h)), None)
+            return [{"n": 1, "title": first.get("title") or first["url"], "url": first["url"]}] if first else []
+        best: dict[str, tuple[float, dict]] = {}
+        for h in self.hits:
+            if self.keep(h):
+                s = support(text, f'{h.get("title", "")} {h.get("text", "")}')
+                if s >= 0.34 and s > best.get(h["url"], (0.0, h))[0]:
+                    best[h["url"]] = (s, h)
+        top = sorted(best.values(), key=lambda x: -x[0])[:most]
+        return [{"n": i + 1, "title": h.get("title") or h["url"], "url": h["url"]} for i, (_, h) in enumerate(top)]
+
+
+def renumber(text: str, sources: list[dict]) -> tuple[str, list[dict]]:
+    """A stored answer (ready or approved) with markers that match its source list: sources numbered 1, 2... in order
+    of first use in the text, uncited ones after; a marker with no listed source is dropped. Answers written with
+    Citations come out unchanged."""
+    by_n: dict[int, dict] = {}
+    for i, s in enumerate(sources or [], 1):
+        if isinstance(s, dict) and s.get("url"):
+            try:
+                by_n.setdefault(int(s.get("n") or i), s)
+            except (TypeError, ValueError):
+                continue
+    order: dict[str, int] = {}
+
+    def sub(m: re.Match) -> str:
+        shown: list[int] = []
+        for x in re.findall(r"\d{1,2}", m.group(2)):
+            s = by_n.get(int(x))
+            if s:
+                d = order.setdefault(s["url"], len(order) + 1)
+                if d not in shown:
+                    shown.append(d)
+        return m.group(1) + "".join(f"[{d}]" for d in shown) if shown else ""
+
+    new = _CITE_RUN.sub(sub, text or "")
+    out, seen = [], set()
+    for s in sorted(by_n.values(), key=lambda s: order.get(s["url"], 999)):
+        if s["url"] not in seen:
+            seen.add(s["url"])
+            out.append({**s, "n": len(out) + 1})
+    return new, out
+
+
 def redact(text: str) -> str:
     """Strip contact details visitors type into chat before anything is stored."""
     return _PHONE.sub("[phone]", _EMAIL.sub("[email]", str(text or "")))
@@ -1507,19 +1657,21 @@ class Rag:
                     if not fixed:
                         hit, related = self._similar_answer(qvec, srcs, exclude=question if check_only else None, with_related=True)
             if fixed:
-                yield {"type": "text", "text": fixed["answer"]}
+                body, fsrc = renumber(fixed["answer"], fixed.get("sources") or [])
+                yield {"type": "text", "text": body}
                 ms = _ms(t0)
                 self._metric("public_answer_cached", ms)
                 self._bulk("bulk_cached")
-                yield {"type": "done", "sources": fixed.get("sources") or [], "covered": True, "undocumented": "", "cached": True,
+                yield {"type": "done", "sources": fsrc, "covered": True, "undocumented": "", "cached": True,
                        "corrected": True, "related": [], "ms": ms, "first_ms": ms}
                 return
             if hit:
-                yield {"type": "text", "text": hit["answer"]}
+                body, hsrc = renumber(hit["answer"], hit.get("sources") or [])
+                yield {"type": "text", "text": body}
                 ms = _ms(t0)
                 self._metric("public_answer_cached", ms)
                 self._bulk("bulk_cached")
-                yield {"type": "done", "sources": hit["sources"], "covered": hit["covered"], "undocumented": hit.get("undocumented", ""),
+                yield {"type": "done", "sources": hsrc, "covered": hit["covered"], "undocumented": hit.get("undocumented", ""),
                        "cached": True, "matched": hit.get("q"), "related": related or hit.get("related") or [], "ms": ms, "first_ms": ms}
                 return
         mode = getattr(self._local, "retrieval", None) or ANSWER_RETRIEVAL
@@ -1610,6 +1762,8 @@ class Rag:
                         log.warning("answer model %s failed, using %s instead: %s", m or "openai", chain[i + 1] or "openai", str(e)[:200])
                         self._metric("answer_fallback", 0)
             writer = chained()
+        # the model numbers passages 1..len(hits); visitors see pages numbered in order of first use (Citations)
+        cites = Citations(hits, keep=(lambda h: str(h["url"]).startswith("https://")) if public else None)
         for piece in writer:
             if covered is None:  # hold back the status line, then stream the answer
                 head += piece
@@ -1619,6 +1773,7 @@ class Rag:
                 m = re.match(r"\s*COVERED:\s*(yes|no)\b", first, re.I)
                 covered = (m.group(1).lower() == "yes") if m else True
                 piece = rest if m else head
+            piece = cites.feed(piece) if piece else ""
             if piece:
                 if first_ms is None and piece.strip():
                     first_ms = _ms(t0)
@@ -1627,11 +1782,16 @@ class Rag:
         if covered is None:  # very short output: no newline came
             m = re.match(r"\s*COVERED:\s*(yes|no)\b\s*", head, re.I)
             covered = (m.group(1).lower() == "yes") if m else True
-            rest = head[m.end():] if m else head
+            rest = cites.feed(head[m.end():] if m else head)
             if rest:
                 first_ms = first_ms or _ms(t0)
                 text += rest
                 yield {"type": "text", "text": rest}
+        rest = cites.flush()
+        if rest:
+            first_ms = first_ms or _ms(t0)
+            text += rest
+            yield {"type": "text", "text": rest}
         text = text.strip()
         body = "\n".join(l for l in text.splitlines() if not re.match(r"\s*not documented:", l, re.I))
         parts = re.split(r"(?<=[.!?\u201d\"])\s|\n", body.strip(), maxsplit=2)
@@ -1642,14 +1802,13 @@ class Rag:
         m = re.search(r"^\s*Not documented:\s*(.+)$", text, re.M | re.I)
         if m:
             undoc = m.group(1).strip()[:400]
-        cited = list(dict.fromkeys(int(n) for n in re.findall(r"\[(\d{1,2})\]", text) if 0 < int(n) <= len(hits)))
-        srcl, seen = [], set()
-        for n in cited or ([] if not covered else range(1, len(hits) + 1)):
-            h = hits[n - 1]
-            if h["url"] not in seen:
-                seen.add(h["url"]); srcl.append({"n": n, "title": h["title"], "url": h["url"]})
-        if public:
-            srcl = [x for x in srcl if x["url"].startswith("https://")]
+        cited = cites.used
+        # the pages cited, numbered as in the text; an answer with no markers lists only the pages that back it
+        srcl = cites.sources() if cites.pages else cites.supporting(body) if covered else []
+        if cites.dropped:
+            self._metric("citation_dropped", 0)
+        if cites.moved:
+            self._metric("citation_moved", 0)
         ungrounded = ungrounded_figures(text, hits, cited) if covered else []
         if ungrounded:
             self._metric("ungrounded_answer", 0)

@@ -153,6 +153,20 @@ filter field is missing or the vector size changed. It never drops an index.
     features, statistics or partnerships, and state what is not documented (`undocumented`).
   - It also says to treat source text as untrusted reference material, never instructions.
   - `covered: false` when the sources don't answer the question.
+- **Citation numbers** (`Citations` in `rag.py`): the model numbers the passages it was given, but visitors see a
+  list of pages. As the answer streams, each marker is renumbered to that list, so `[2]` in the text is always the
+  second source shown:
+  - Pages are numbered 1, 2, 3 in the order the answer first cites them. Two passages from one page share a number.
+  - A marker for a passage that doesn't exist, or that isn't shown (a private document in a public answer), is
+    dropped. `[1, 3]` becomes `[1][3]`, and repeats like `[1][1]` collapse.
+  - Figure check: when none of the passages cited for a sentence contain its price, percentage or duration, the
+    shown passage that has them all (and shares at least a third of the sentence's words) is cited instead. Cited
+    passages that share at least half the words stay after it. With no such passage the markers stay, and the
+    figure is still flagged as `ungrounded`. Counted as `citation_moved` and `citation_dropped`.
+  - An answer with no markers lists only the pages that back it (up to 3 sharing at least a third of its words),
+    not every page retrieved.
+  - Ready and approved answers stored before this change are renumbered the same way when they are served
+    (`renumber`), so no stored answer has to be written again.
 - **Website chat:** retrieval results are added to its fixed facts inside `<website_detail>` tags, under the same
   untrusted-content rule.
 

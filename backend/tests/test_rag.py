@@ -432,7 +432,67 @@ def test_every_cited_number_is_listed(env, monkeypatch):
     c.post("/api/admin/rag/index", headers=H, json={})
     monkeypatch.setattr(rag_mod, "openai_stream", lambda s, **kw: iter(["COVERED: yes\nYes [3], ", "and also [1]. Not [99]."]))
     a = c.post("/api/admin/rag/ask", headers=H, json={"q": "Epic FHIR keyword research"}).json()
-    assert [s["n"] for s in a["sources"]] == [3, 1] or sorted({s["n"] for s in a["sources"]}) >= [1, 3]
+    urls = [p["url"] for p in a["passages"]]
+    # the pages are numbered in the order the answer first cites them, and the text uses those numbers
+    want = list(dict.fromkeys([urls[2], urls[0]]))
+    assert [s["url"] for s in a["sources"]] == want and [s["n"] for s in a["sources"]] == list(range(1, len(want) + 1))
+    assert a["answer"] == ("Yes [1], and also [2]. Not." if len(want) == 2 else "Yes [1], and also [1]. Not.")
+    assert {int(n) for n in __import__("re").findall(r"\[(\d+)\]", a["answer"])} <= {s["n"] for s in a["sources"]}
+
+
+def test_citations_renumber_while_streaming():
+    from app.rag import Citations
+    hits = [{"url": "https://x/a", "title": "A", "text": "Keyword research costs $9.99 for all ten keywords."},
+            {"url": "https://x/b", "title": "B", "text": "We build websites and run Google Ads."},
+            {"url": "https://x/a", "title": "A", "text": "Three keywords are free."},
+            {"url": "doc:secret", "title": "Private", "text": "Internal notes."}]
+    c = Citations(hits, keep=lambda h: h["url"].startswith("https://"))
+    pieces = ["Keyword research costs $9.99 [", "2", "]. Three are free [1,", " 3]. Internal [4]", ". Made up [9].", " Also [2] [2]"]
+    out = "".join(c.feed(p) for p in pieces) + c.flush()
+    # [2] has neither the price nor the words: the passage that has both is cited instead; [1, 3] are one page;
+    # [4] is not shown and [9] does not exist
+    assert out == "Keyword research costs $9.99 [1]. Three are free [1]. Internal. Made up. Also [2]"
+    assert c.sources() == [{"n": 1, "title": "A", "url": "https://x/a"}, {"n": 2, "title": "B", "url": "https://x/b"}]
+    assert c.used == [1, 3, 2] and c.moved == 1 and c.dropped == 2
+    # a cited passage that shares the sentence's words stays, after the one with the figure
+    c4 = Citations([{"url": "https://x/a", "text": "Plans start at $199 a month."}, {"url": "https://x/b", "text": "Monthly plans for clinics."}])
+    assert c4.feed("Monthly plans for clinics start at $199 [2].") + c4.flush() == "Monthly plans for clinics start at $199 [1][2]."
+    # no passage has the figure: the marker is left alone (the figure check in the answer flags it)
+    c5 = Citations([{"url": "https://x/a", "text": "Plans for clinics."}])
+    assert c5.feed("Plans for clinics cost $5 [1].") + c5.flush() == "Plans for clinics cost $5 [1]." and c5.moved == 0
+    # no marker held back forever, and plain brackets pass through
+    c2 = Citations(hits)
+    assert c2.feed("See [note] and [1") + c2.flush() == "See [note] and [1"
+    # an answer with no markers lists the pages that back it, not every page retrieved
+    c3 = Citations(hits)
+    assert [s["url"] for s in c3.supporting("Keyword research costs $9.99 for all ten keywords.")] == ["https://x/a"]
+    assert c3.supporting("Yes.")[0]["url"] == "https://x/a"
+
+
+def test_stored_answers_are_renumbered_when_shown():
+    from app.rag import renumber
+    old = [{"n": 3, "title": "C", "url": "https://x/c"}, {"n": 1, "title": "A", "url": "https://x/a"}]
+    text, src = renumber("Yes [3], and also [1]. Not [5].", old)
+    assert text == "Yes [1], and also [2]. Not." and [(s["n"], s["url"]) for s in src] == [(1, "https://x/c"), (2, "https://x/a")]
+    assert renumber(text, src) == (text, src)   # answers written the new way come out unchanged
+    # no markers: the list is kept, numbered from 1
+    assert [s["n"] for s in renumber("Plain answer.", old)[1]] == [1, 2]
+
+
+def test_ready_answer_from_before_is_shown_with_matching_numbers(env, monkeypatch):
+    c, w = env
+    c.post("/api/admin/rag/index", headers=H, json={})
+    hdr = {**H, "cf-connecting-ip": "203.0.113.9"}
+    q = {"query": "How much is keyword research 9.99?"}
+    c.post("/api/rag/answer-stream", headers=hdr, json=q)
+    d = db()["rag_answers"].find_one({})
+    url = d["sources"][0]["url"]
+    # an answer remembered before this change: the model's own number, and a marker with no listed source
+    db()["rag_answers"].update_one({"_id": d["_id"]}, {"$set": {"answer": "It costs $9.99 [4]. Also [6].",
+                                                                "sources": [{"n": 4, "title": "T", "url": url}]}})
+    rag_mod._ready_cache.clear()
+    evs = [json.loads(l) for l in c.post("/api/rag/answer-stream", headers=hdr, json=q).text.splitlines() if l.strip()]
+    assert evs[-1]["cached"] and evs[0]["text"] == "It costs $9.99 [1]. Also." and evs[-1]["sources"] == [{"n": 1, "title": "T", "url": url}]
 
 
 def test_ai_usage_is_counted_per_feature_and_fallbacks_flagged(env, monkeypatch):

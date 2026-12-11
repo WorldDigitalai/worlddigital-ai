@@ -66,6 +66,8 @@ RERANK_ANSWERS = _rr(os.environ.get("RAG_RERANK_ANSWERS", ""))
 # (1.0 = both put it first; 0.9 = within about the first 7 of both). Below it, 12 candidates become ADAPT_WIDE.
 ADAPT_SURE = float(os.environ.get("RAG_ADAPTIVE_SURE", "0.9") or 0.9)
 ADAPT_WIDE = int(os.environ.get("RAG_ADAPTIVE_WIDE", "20") or 20)
+# 1 = search each part of a multi-part question too (split_question) and give every part passages; off until measured
+DECOMPOSE = os.environ.get("RAG_DECOMPOSE", "") == "1"
 FIX_MODEL = os.environ.get("RAG_FIX_MODEL", "claude-haiku-5-5")   # admin Fix Grammar button only; visitor answers are not affected
 _SW_CACHE: list = [None]   # (time, settings), shared by every Rag object on this server
 _FAILS: dict = {}           # provider -> failures in a row on this server
@@ -182,6 +184,7 @@ COMPARE_VARIANTS = [("main_h", f"{_M} · hybrid" + (" (answers now)" if ANSWER_R
                      "main", "hybrid", False),
                     ("main_hr", f"{_M} · hybrid + rerank", "main", "hybrid", True),
                     ("main_a", f"{_M} · hybrid, rerank when unsure", "main", "hybrid", "auto"),
+                    ("main_d", f"{_M} · hybrid, multi-part questions split", "main", "parts", False),
                     ("main_v", f"{_M} · meaning only", "main", "vector", False),
                     ("alt_h", f"{_A} · hybrid", "alt", "hybrid", False),
                     ("alt_hr", f"{_A} · hybrid + rerank", "alt", "hybrid", True),
@@ -496,6 +499,48 @@ def per_page(hits: list[dict], want: int, most: int = 2) -> list[dict]:
             seen[h["url"]] = seen.get(h["url"], 0) + 1
             out.append(h)
     return out[:want]
+
+
+_QWORD_SET = frozenset("what how when where why who which whose do does did can could is are was were will would should "
+                       "may might have has".split())
+_QWORDS = "(?:" + "|".join(sorted(_QWORD_SET)) + ")"
+_PRONOUN = re.compile(r"\b(?:it|its|they|them|their|this|that|these|those)\b", re.I)
+
+
+def split_question(q: str, most: int = 3) -> list[str]:
+    """The separate questions inside a multi-part one ("How much is X? Do you do Y?", "What is X and how long does it
+    take?", "1. ... 2. ..."), each able to stand on its own: a part that says "it" or "they" borrows the first part's
+    topic words. An empty list when there's only one question, or a part is too short to search by itself."""
+    q = " ".join(str(q or "").split())[:500]
+    pieces = [p for p in re.split(r"(?<=[?؟])\s+|\s*;\s*|\s+(?=\d[.)]\s)", q) if p]
+    parts: list[str] = []
+    for p in pieces:
+        parts += re.split(rf",?\s+(?:and\s+also|and|also|plus)\s+(?={_QWORDS}\b)", p, flags=re.I)
+    parts = [re.sub(r"^\d[.)]\s*", "", x).strip(" ,.") for x in parts if x and x.strip(" ,.")]
+    words = lambda x: [w for w in re.findall(r"\w{3,}", x) if w.lower() not in _STOP and w.lower() not in _QWORD_SET]  # noqa: E731
+    if len(parts) < 2 or any(not words(x) for x in parts):   # "Hi? How much is SEO?" stays one question
+        return []
+    topic = [w for w in re.findall(r"[a-z0-9]+", parts[0].lower()) if w in _content_words(parts[0]) and w not in _QWORD_SET]
+    out = []
+    for x in parts[:most]:
+        if x is not parts[0] and _PRONOUN.search(x):
+            extra = [w for w in dict.fromkeys(topic) if w not in x.lower()][:4]
+            x = f"{x.rstrip('?؟')} ({' '.join(extra)})" if extra else x
+        out.append(x)
+    return out
+
+
+def merge_turns(lists: list[list[dict]], n: int) -> list[dict]:
+    """Passages from each list in turn, best first (whole question, part 1, part 2, ...), skipping repeats, until n."""
+    out, seen = [], set()
+    for i in range(max((len(x) for x in lists), default=0)):
+        for x in lists:
+            if i < len(x):
+                key = (x[i].get("url"), x[i].get("section"), str(x[i].get("text") or "")[:200])
+                if key not in seen:
+                    seen.add(key)
+                    out.append(x[i])
+    return out[:n]
 
 
 def _ms(t0: float) -> int:
@@ -1664,6 +1709,38 @@ class Rag:
             Rag._QVEC.pop(next(iter(Rag._QVEC)))
         return v
 
+    def _query_vectors(self, queries: list[str], model: str, fresh: bool = False) -> list[list[float]]:
+        """_query_vector for several queries, with one embedding call for all those not in memory."""
+        qs = [" ".join(str(q or "").split())[:500] for q in queries]
+        keys = [(model, q.lower()) for q in qs]
+        todo = [i for i, key in enumerate(keys) if fresh or key not in Rag._QVEC]
+        if todo:
+            for i, v in zip(todo, self._embed([qs[i] for i in todo], None if model == EMBED_MODEL else model)):
+                Rag._QVEC[keys[i]] = v
+            while len(Rag._QVEC) > 500:
+                Rag._QVEC.pop(next(iter(Rag._QVEC)))
+        return [Rag._QVEC[key] for key in keys]
+
+    def search_parts(self, question: str, k: int = 6, sources=None, *, decompose: bool | None = None, **kw) -> list[dict]:
+        """search(), but a multi-part question (split_question) is also searched part by part, with one embedding
+        call for the parts, and the lists are merged in turns (whole question, part 1, part 2, ...) so every part gets
+        passages. Only with RAG_DECOMPOSE=1 (or decompose=True); if the parts can't be searched, the whole question's
+        passages stand."""
+        parts = split_question(question) if (DECOMPOSE if decompose is None else decompose) else []
+        first = self.search(question, k, sources, **kw)
+        if not parts:
+            return first
+        timing, t0 = dict(getattr(self._local, "timing", None) or {}), time.monotonic()
+        try:
+            vecs = self._query_vectors(parts, ALT_MODEL if kw.get("variant") == "alt" else EMBED_MODEL, bool(kw.get("fresh")))
+            lists = [first] + [self.search(p, k, sources, **{**kw, "query_vector": v, "record": False}) for p, v in zip(parts, vecs)]
+        except ApiError as e:
+            log.info("question parts not searched: %s", e)
+            self._local.timing = timing
+            return first
+        self._local.timing = {**timing, "parts": len(parts), "parts_ms": _ms(t0)}
+        return [dict(h, method=f"{h.get('method', '')}+parts") for h in merge_turns(lists, k)]
+
     @staticmethod
     def _text_stage(query: str, flt: dict, fuzzy: bool = False) -> dict:
         txt = {"query": query, "path": ["text", "title"], **({"fuzzy": {"maxEdits": 1, "prefixLength": 2}} if fuzzy else {})}
@@ -1870,8 +1947,8 @@ class Rag:
         if len(hits) < 2:  # too little found by words alone: search by meaning too
             want = k or ANSWER_SOURCES
             try:
-                wide = self.search(question, min(want * 2, 12), srcs, types=types, categories=categories, language=language,
-                                   allow_internal=allow_internal, rerank_hits=RERANK_ANSWERS, fresh=fresh, query_vector=qvec)
+                wide = self.search_parts(question, min(want * 2, 12), srcs, types=types, categories=categories, language=language,
+                                         allow_internal=allow_internal, rerank_hits=RERANK_ANSWERS, fresh=fresh, query_vector=qvec)
             except ApiError:   # embeddings down: keep the site answering from keyword search
                 if types or categories or language:
                     raise
@@ -2802,11 +2879,12 @@ class Rag:
             raise ApiError("no set", 400, f"The {which} question set isn't there yet ({f.name}).")
         out = []
         for c in json.loads(f.read_text()):
-            urls = c.get("urls") or ([c["source"]] if c.get("source") else [])
+            groups = c.get("urls_all") or []   # multi-part question: one page from each group must be found
+            urls = c.get("urls") or [u for g in groups for u in g] or ([c["source"]] if c.get("source") else [])
             if c.get("negative") or not urls:
                 continue
             for lang, q in [("en", c["q"])] + sorted((c.get("translations") or {}).items()):
-                out.append({"q": q, "urls": urls, "sources": c.get("sources") or ["ai"], "lang": lang})
+                out.append({"q": q, "urls": urls, "groups": groups, "sources": c.get("sources") or ["ai"], "lang": lang})
         return out
 
     def _bench_one(self, c: dict) -> dict:
@@ -2827,8 +2905,13 @@ class Rag:
                 out[vid] = None
                 continue
             try:
-                wide = (self.text_search(q, COMPARE_WIDE, srcs) if mode == "text" else
-                        self.search(q, COMPARE_WIDE, srcs, variant=key, mode=mode, rerank_hits=rr, query_vector=vec[key], record=False))
+                if mode == "text":
+                    wide = self.text_search(q, COMPARE_WIDE, srcs)
+                elif mode == "parts":
+                    wide = self.search_parts(q, COMPARE_WIDE, srcs, decompose=True, variant=key, rerank_hits=rr, query_vector=vec[key],
+                                             fresh=True, record=False)
+                else:
+                    wide = self.search(q, COMPARE_WIDE, srcs, variant=key, mode=mode, rerank_hits=rr, query_vector=vec[key], record=False)
             except Exception as e:  # noqa: BLE001  one failed variant is counted, not fatal
                 log.info("comparison %s failed (%s)", vid, type(e).__name__)
                 out[vid] = None
@@ -2836,17 +2919,20 @@ class Rag:
             tm = dict(getattr(self._local, "timing", None) or {})
             hits = per_page(wide, ANSWER_SOURCES)
             match = [any(e in h["url"] for e in exp) for h in hits]
+            groups = c.get("groups") or []
             out[vid] = {"rank": next((i + 1 for i, m in enumerate(match) if m), None),
                         "on": round(sum(match) / len(hits), 3) if hits else 0.0,
-                        "db": int(tm.get("db_ms") or 0), "rr": int(tm.get("rerank_ms") or 0) if rr else 0,
+                        "db": int(tm.get("db_ms") or 0) + int(tm.get("parts_ms") or 0), "rr": int(tm.get("rerank_ms") or 0) if rr else 0,
+                        "all": all(any(any(e in h["url"] for e in g) for h in hits) for g in groups) if groups else None,
+                        "split": int(tm.get("parts") or 0) if mode == "parts" else 0,
                         "ag": tm.get("agree"), "reranked": bool(wide) and "+rerank" in str(wide[0].get("method"))}
-        return {"q": q, "lang": c["lang"], "emb": emb, "v": out}
+        return {"q": q, "lang": c["lang"], "emb": emb, "v": out, "groups": len(c.get("groups") or [])}
 
     def compare(self, run: str | None = None, which: str = "golden", budget_s: float = 200, wait_s: int = 30) -> dict:
         """Embedding benchmark: the current model (OpenAI) against ALT_MODEL (BGE-M3 on Workers AI), on a question set
-        with known answer pages. Eight variants (COMPARE_VARIANTS): each model with hybrid search (what answers use),
-        hybrid plus the reranker and meaning only, the current model reranking only when unsure, and keywords only as a
-        baseline. It scores the passages an answer
+        with known answer pages. Nine variants (COMPARE_VARIANTS): each model with hybrid search (what answers use),
+        hybrid plus the reranker and meaning only, the current model reranking only when unsure or splitting multi-part
+        questions, and keywords only as a baseline. It scores the passages an answer
         would read, so it changes nothing the website uses (a separate embedding field and index).
 
         Long sets take several calls: each runs for about budget_s seconds and returns {"finished": false, "run": id};
@@ -2909,6 +2995,11 @@ class Rag:
                    "rerank_ms": q50([x["rr"] for x in ok]) if rr else 0, "median_ms": q50(tot), "p95_ms": _pctl(tot, 95)}
             if rr == "auto":
                 row["reranked_pct"] = round(100 * sum(1 for x in ok if x.get("reranked")) / len(ok)) if ok else None
+            if mode == "parts":
+                row["split_pct"] = round(100 * sum(1 for x in ok if x.get("split")) / len(ok)) if ok else None
+            multi = [x.get("all") for r, x in zip(res, recs) if r.get("groups")]
+            if multi:   # questions with several parts, each needing its own page: all of them among the six passages
+                row["all_parts"] = round(100 * sum(1 for a in multi if a) / len(multi))
             if vid != "main_h":
                 better = worse = 0
                 for r, x in zip(res, recs):

@@ -623,7 +623,8 @@ def test_embedding_benchmark_in_batches_and_cleanup(env, monkeypatch, tmp_path):
     d = post({"run": d["run"]})
     assert d["finished"] and d["questions"] == 2 and d["embedded"] > 0 and d["set"] == "golden"
     v = {r["id"]: r for r in d["variants"]}
-    assert list(v) == ["main_h", "main_hr", "main_a", "main_v", "alt_h", "alt_hr", "alt_v", "text"]
+    assert list(v) == ["main_h", "main_hr", "main_a", "main_d", "main_v", "alt_h", "alt_hr", "alt_v", "text"]
+    assert v["main_d"]["split_pct"] == 0 and v["main_d"]["hit_rate"] == 100   # single questions: nothing to split
     assert v["main_a"]["reranked_pct"] == 100 and "reranked_pct" not in v["main_h"]   # no hybrid index here: never sure
     assert "(answers now)" in v["main_h"]["variant"] and v["alt_h"]["model"] == "@cf/baai/bge-m3"
     for k in ("main_h", "main_v", "alt_h", "alt_v"):
@@ -690,6 +691,50 @@ def test_adaptive_curve_from_benchmark_rows():
     assert cur[0.9] == {"sure": 0.9, "reranked_pct": 33, "hit_rate": 100, "hit1": 33, "mrr": round((1 / 3 + 1 / 2 + 1) / 3, 3), "median_ms": 300}
     assert cur[0.98]["reranked_pct"] == 67 and cur[0.98]["hit1"] == 67 and cur[1.01]["reranked_pct"] == 100 and cur[1.01]["median_ms"] == 900
     assert cur[0.8]["reranked_pct"] == 33
+
+
+def test_split_question_into_parts():
+    sq = rag_mod.split_question
+    assert sq("How much is the content pack? Do you work in Arabic?") == ["How much is the content pack?", "Do you work in Arabic?"]
+    # a part that says "it" borrows the first part's topic words, so it can be searched by itself
+    assert sq("What does the content pack include and how much does it cost?") == [
+        "What does the content pack include", "how much does it cost (content pack include)"]
+    assert sq("What do your SEO plans cost, and also how fast will they show results?")[0] == "What do your SEO plans cost"
+    assert sq("1. How long is the contract 2. Can I cancel anytime") == ["How long is the contract", "Can I cancel anytime"]
+    assert sq("Where are you located and what are your hours?") == ["Where are you located", "what are your hours?"]
+    assert sq("كم سعر باقة المحتوى؟ هل تعملون باللغة العربية؟") == ["كم سعر باقة المحتوى؟", "هل تعملون باللغة العربية؟"]
+    for one in ("What is keyword research?", "Do you offer SEO and PPC?", "How much is SEO? Ok?", "Hi? How much is SEO?", "What? Why?", ""):
+        assert sq(one) == [], one
+    assert len(sq("Is SEO free? Is PPC free? Is hosting free? Is email free?")) == 3   # at most three parts
+    a = [{"url": "/a", "text": "1"}, {"url": "/a", "text": "2"}, {"url": "/b", "text": "3"}]
+    b = [{"url": "/c", "text": "4"}, {"url": "/a", "text": "1"}]
+    assert [h["text"] for h in rag_mod.merge_turns([a, b], 4)] == ["1", "4", "2", "3"]
+
+
+def test_multi_part_question_gets_passages_for_every_part(env, monkeypatch):
+    c, _ = env
+    c.post("/api/admin/rag/index", headers=H, json={})
+    rg = rag_mod.Rag(main.settings(), db())
+    seen, batches = [], []
+    real_search, real_embed = rag_mod.Rag.search, rag_mod.Rag._embed
+    monkeypatch.setattr(rag_mod.Rag, "search", lambda self, q, *a, **kw: seen.append((q, kw.get("record", True))) or real_search(self, q, *a, **kw))
+    monkeypatch.setattr(rag_mod.Rag, "_embed", lambda self, texts, model=None: batches.append(list(texts)) or real_embed(self, texts, model))
+    q = "How much is keyword research? Do you build Epic FHIR apps?"
+    hits = rg.search_parts(q, 12, ["ai"], decompose=True)
+    assert [x for x, _ in seen] == [q, "How much is keyword research?", "Do you build Epic FHIR apps?"]
+    assert [r for _, r in seen] == [True, False, False]   # the parts don't count as extra visitor searches
+    assert ["How much is keyword research?", "Do you build Epic FHIR apps?"] in batches   # one embedding call for both parts
+    urls = [h["url"] for h in rag_mod.per_page(hits, 6)]
+    assert any(u.endswith("/tools") for u in urls) and any("ehr-emr-integration" in u for u in urls)
+    assert all(h["method"].endswith("+parts") for h in hits) and rg._local.timing["parts"] == 2
+    # off by default: one search, as before
+    seen.clear()
+    assert rg.search_parts(q, 12, ["ai"]) and [x for x, _ in seen] == [q]
+    # the answer path uses it when switched on
+    monkeypatch.setattr(rag_mod, "DECOMPOSE", True)
+    seen.clear()
+    c.post("/api/admin/rag/ask", headers=H, json={"q": "How much is the content pack? Do you work in Arabic?"})
+    assert len(seen) == 3
 
 
 def test_benchmark_math():

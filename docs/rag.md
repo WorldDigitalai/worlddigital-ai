@@ -99,6 +99,26 @@ search is unsure, so most questions skip its ~0.6 s.
   reranker (`bge-reranker-base`) is trained on English and Chinese, so check the multilingual set before using
   `auto` for answers in other languages.
 
+## Multi-part questions (off until measured)
+
+`RAG_DECOMPOSE=1` makes written answers search each part of a multi-part question as well as the whole question
+(`Rag.search_parts`), so a question like "How much is the content pack? Do you work in Arabic?" gets passages
+about both.
+
+- **Splitting** (`split_question`, rules only, no model call): separate questions ("…? …?", also with the Arabic
+  question mark), semicolons, numbered items, and "and" / "and also" / "plus" when a question word follows ("What
+  does X include and how much does it cost?"). "Do you offer SEO and PPC?" stays one question. At most three parts,
+  and each needs a word of its own, so "Hi? How much is SEO?" isn't split.
+- **Standing alone:** a later part that says "it", "they" or "this" gets the first part's topic words added, so
+  "how much does it cost" is searched as "how much does it cost (content pack include)".
+- **Merging:** the parts are embedded in one call and searched like the whole question. The lists are merged in
+  turns (whole question, part 1, part 2, …) without repeats, then the usual 2-per-page cap gives the six passages.
+  If the parts can't be searched, the whole question's passages stand. Part searches don't count as visitor
+  searches.
+- **Cost:** one extra embedding call and one database search per part, only for questions that split.
+- **Measured first:** the embedding benchmark's variant "multi-part questions split" reports how many questions it
+  split and, for questions with `urls_all`, whether every part's page was found.
+
 ## Embedding benchmark (OpenAI against BGE-M3)
 
 `Rag.compare` measures retrieval only (no answers are written), so it costs embeddings and reranking alone: well
@@ -109,9 +129,11 @@ under a cent for the golden set at list prices.
   scored per language).
 - **What is scored:** the six passages an answer would read: 12 found, at most 2 per page (`per_page`), first 6.
   For each question, the rank of the first passage from a right page (any listed page counts).
-- **Eight variants** (`COMPARE_VARIANTS`): each model with hybrid search (meaning plus keywords, what answers use
-  now), hybrid plus the reranker, and meaning only; the current model with "rerank when unsure"; and keywords only
-  as a baseline without embeddings.
+- **Nine variants** (`COMPARE_VARIANTS`): each model with hybrid search (meaning plus keywords, what answers use
+  now), hybrid plus the reranker, and meaning only; the current model with "rerank when unsure" and with multi-part
+  questions split; and keywords only as a baseline without embeddings.
+- **Multi-part questions** (`urls_all` in a question set: a list of page groups, one per part) are also scored on
+  whether a page for every part is among the six passages ("all parts found").
 - **Measures per variant:**
   - Top 1, top 3 and top 6: share of questions with a right page in the first 1, 3 or 6 passages.
   - MRR (rank score) and nDCG@6 (rank 1 scores 1, rank 6 scores 0.36).
@@ -333,6 +355,7 @@ assistant must say it doesn't know. Reported metrics:
 | `RAG_RERANK` | off (production: `1`) | `1` = rerank site search results with Workers AI (`bge-reranker-base`); `auto` = only when unsure |
 | `RAG_RERANK_ANSWERS` | off | The same for the passages written answers read |
 | `RAG_ADAPTIVE_SURE`, `RAG_ADAPTIVE_WIDE` | `0.9`, `20` | `auto` reranking: agreement below which it reranks; candidates it reranks |
+| `RAG_DECOMPOSE` | off | `1` = written answers also search each part of a multi-part question |
 | `RAG_COMPARE_MODEL` | `@cf/baai/bge-m3` | Model for the side-by-side test |
 | `GEMINI_API_KEY`, `GEMINI_BUDGET_USD`, `GEMINI_PRICE_IN` / `_OUT` | –, `0`, `1.50` / `7.50` | Gemini trials (see Google Gemini below) and web research |
 | `RAG_RESEARCH_MODEL`, `RAG_RESEARCH_DAILY` | `gemini-3.8-flash`, `25` | Web research: default model, questions a day (all admins together) |

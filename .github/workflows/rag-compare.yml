@@ -1,6 +1,7 @@
 name: Knowledge base embedding comparison
 # Embedding benchmark (backend Rag.compare): the current embedding model (OpenAI) against BGE-M3 on Cloudflare
-# Workers AI, in eight variants (hybrid search as answers use it, hybrid + reranker, rerank when unsure, meaning only, keywords only),
+# Workers AI, in nine variants (hybrid search as answers use it, hybrid + reranker, rerank when unsure, multi-part
+# questions split, meaning only, keywords only),
 # scored on the six passages an answer would read. Uses a separate embedding field and index: the website and chat
 # keep using the current model. Embedding and reranking only, no answers are written: it costs well under a cent.
 # Logs show quality and speed, and cost only as a ratio; the admin API has the full report.
@@ -57,6 +58,10 @@ jobs:
                    f"on-topic {v['on_topic']}%, {v['median_ms']} ms (p95 {v['p95_ms']})")
               if v.get("reranked_pct") is not None:
                   s += f", reranked {v['reranked_pct']}% of questions"
+              if v.get("split_pct") is not None:
+                  s += f", split {v['split_pct']}% of questions"
+              if v.get("all_parts") is not None:
+                  s += f", every part's page found for {v['all_parts']}% of multi-part questions"
               if "better" in v:
                   s += f"; vs answers now: {v['better']} better, {v['worse']} worse" + (f", p={v['p']}" if v["p"] is not None else "")
               return s + (f", {v['errors']} errors" if v["errors"] else "")

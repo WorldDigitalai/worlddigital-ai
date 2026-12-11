@@ -207,6 +207,7 @@ test('embedding comparison table: variants, significance and list-price costs', 
     { id: 'main_h', variant: 'OpenAI small · hybrid (answers now)', hit1: 70, hit_rate: 95, mrr: 0.81, on_topic: 60, avg_ms: 420 },
     { id: 'alt_h', variant: 'BGE-M3 · hybrid', hit1: 75, hit_rate: 97, mrr: 0.85, on_topic: 64, median_ms: 380, better: 12, worse: 2, p: 0.013 },
     { id: 'main_a', variant: 'OpenAI small · hybrid, rerank when unsure', hit1: 74, hit_rate: 96, mrr: 0.84, on_topic: 62, median_ms: 450, reranked_pct: 23, better: 5, worse: 1, p: 0.219 },
+    { id: 'main_d', variant: 'OpenAI small · hybrid, multi-part questions split', hit1: 70, hit_rate: 95, mrr: 0.81, on_topic: 61, median_ms: 640, split_pct: 8, all_parts: 75, better: 1, worse: 0, p: 1 },
     { id: 'text', variant: 'Keywords <b>only</b>', hit1: 50, hit_rate: 80, mrr: 0.6, on_topic: 40, avg_ms: 90, better: 1, worse: 20, p: 0 }],
     cost: { per_1000_searches_usd: { 'text-embedding-3-small': 0.00008, '@cf/baai/bge-m3': 0.000048 }, rerank_per_1000_searches_usd: 0.0405,
       embed_knowledge_base_usd: { 'text-embedding-3-small': 0.0021, '@cf/baai/bge-m3': 0.0013 } } };
@@ -214,6 +215,8 @@ test('embedding comparison table: variants, significance and list-price costs', 
   assert.match(h, /Embedding comparison/);
   assert.match(h, /BGE-M3 · hybrid<\/td><td>75%<\/td><td>97%<\/td><td>0.85<\/td><td>64%<\/td><td>0.4 s<\/td><td>12 better, 2 worse <b>\(likely real\)<\/b>/);
   assert.ok(h.includes('Keywords &lt;b&gt;only&lt;/b&gt;'));
+  assert.match(h, /reranks 23%/);
+  assert.match(h, /splits 8%, all parts found 75%/);
   assert.match(h, /@cf\/baai\/bge-m3 \$0.000048/);
   assert.match(h, /the reranker adds \$0.04\. Embedding the whole knowledge base once: text-embedding-3-small \$0.0021 · @cf\/baai\/bge-m3 \$0.0013\. List prices/);
   const none = await (await kbPage('N', ed, st, {}, [], [])).text();

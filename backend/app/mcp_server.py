@@ -241,6 +241,7 @@ def build(settings, rag, db, public_url: str):
             return {"quality_test": {"passed": ev.get("passed"), "total": ev.get("total"), "run_at": ev.get("at"),
                                      "failed_questions": failed[:10], "made_up_answers_pct": m.get("unsupported_answer_rate"),
                                      "right_page_found_pct": m.get("retrieval_hit_rate"), "right_page_cited_pct": m.get("citation_accuracy"),
+                                     "facts_right_pct": m.get("factual_accuracy"), "sentences_backed_by_cited_page_pct": m.get("claim_support"),
                                      "first_words_ms": m.get("first_words_ms"), "first_words_slowest_5pct_ms": m.get("first_words_p95_ms"),
                                      "full_answer_ms": m.get("avg_ms"), "search_ms": m.get("search_ms")},
                     "ready_answers": r.answers.count_documents({"v": r._content_version()}),

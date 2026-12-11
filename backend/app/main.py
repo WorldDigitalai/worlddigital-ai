@@ -770,7 +770,7 @@ def _answer_events(request: Request, q: str, sources: list[str], channel: str, f
                     text += ev["text"]
                     yield json.dumps(ev) + "\n"
                 else:
-                    for k in ("hits", "search_ms", "timing", "matched"):
+                    for k in ("hits", "search_ms", "timing", "matched", "facts"):
                         ev.pop(k, None)
                     if not is_test:
                         ev["id"] = r.log_question(q, text, ev["covered"], [{"url": x["url"]} for x in ev["sources"]],

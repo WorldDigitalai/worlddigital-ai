@@ -427,6 +427,49 @@ def test_evaluation_metrics(env, monkeypatch, tmp_path):
     assert c.get("/api/admin/rag", headers=H).json()["eval"]["metrics"]["answer_accuracy"] == 100
 
 
+def test_evaluation_checks_the_facts(env, monkeypatch, tmp_path):
+    c, _ = env
+    c.post("/api/admin/rag/index", headers=H, json={})
+    f = tmp_path / "eval.json"
+    f.write_text(json.dumps([
+        {"q": "keyword research price 9.99", "expect": ["9.99"], "urls": ["/tools"]},
+        {"q": "keyword research 9.99 setup", "expect": ["9.99"], "urls": ["/tools"]},
+        {"q": "keyword research card 9.99", "expect": [], "urls": ["/tools"], "yes_no": "no"},
+        {"q": "free keywords 9.99", "expect": ["3"], "forbid": ["10 keywords for free"]},
+    ]))
+    said = {"keyword research price 9.99": "All 10 keywords cost $9.99 one time [1].",
+            "keyword research 9.99 setup": "All 10 keywords cost $9.99 [1]. Setup takes 14 days [1].",
+            "keyword research card 9.99": "Yes, you need a credit card for the keyword list [1].",
+            "free keywords 9.99": "You get 10 keywords for free, and 3 of them come first [1]."}
+    monkeypatch.setattr(rag_mod, "openai_stream", lambda s, **kw: iter(["COVERED: yes\n" + said[kw["user"].split("Question: ")[-1]]]))
+    monkeypatch.setattr(rag_mod, "EVAL_FILE", f)
+    monkeypatch.setattr(rag_mod, "EVAL_WORKERS", 1)
+    r = c.post("/api/admin/rag/eval", headers=H).json()
+    why = {x["q"]: x["why"] for x in r["results"]}
+    assert r["passed"] == 1 and why["keyword research price 9.99"] == "", r["results"]
+    assert why["keyword research 9.99 setup"] == "made-up figure: 14 days"
+    assert why["keyword research card 9.99"] == "says yes, the site says no"
+    assert why["free keywords 9.99"] == "says what it must not: 10 keywords for free"
+    m = r["metrics"]
+    assert m["answer_accuracy"] == 100 and m["factual_accuracy"] == 25 and m["made_up_figure_rate"] == 25
+    assert m["claims_cited"] == 100 and m["claim_support"] is not None and m["unsupported_claims"] is not None
+
+
+def test_sentence_checks_and_yes_no():
+    from app.rag import answer_facts, says_no
+    hits = [{"url": "https://x/a", "title": "Pricing", "text": "Keyword research costs $9.99 for all ten keywords."},
+            {"url": "https://x/b", "title": "Services", "text": "We build websites and run Google Ads for clinics."}]
+    body = ("Keyword research costs $9.99 for ten keywords [1]. We build websites for clinics. [2]\n"
+            "- We also run Google Ads campaigns for clinics [1]\n- Our office is on the moon near crater Tycho.\nYes.")
+    f = answer_facts(body, hits, {"https://x/a": 1, "https://x/b": 2})
+    # 4 sentences to check ("Yes." alone is not); the Google Ads line cites the wrong page; the moon line is in no source
+    assert f["sentences"] == 4 and f["cited"] == 3 and f["supported"] == 2 and f["unsupported"] == 1
+    assert f["weak"] == ["We also run Google Ads campaigns for clinics"]
+    assert says_no("No. We do not guarantee rankings [1].") and says_no("WorldDigital.ai does not hold SOC 2 certification [1].")
+    assert says_no("There is no long-term contract [1].") and not says_no("Yes. We sign NDAs, and we don't share anything [1].")
+    assert not says_no("We will sign a BAA with healthcare clients [1].")
+
+
 def test_every_cited_number_is_listed(env, monkeypatch):
     c, w = env
     c.post("/api/admin/rag/index", headers=H, json={})

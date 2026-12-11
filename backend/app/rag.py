@@ -293,6 +293,61 @@ class Citations:
         return [{"n": i + 1, "title": h.get("title") or h["url"], "url": h["url"]} for i, (_, h) in enumerate(top)]
 
 
+_SENT_SPLIT = re.compile(r"(?<=[.!?”\"])\s+|\n+")
+_MARK = re.compile(r"\[(\d{1,2})\]")
+
+
+def answer_facts(body: str, hits: list[dict], pages: dict[str, int], keep=None) -> dict:
+    """How well a finished answer is grounded, sentence by sentence (deterministic, no model call). `pages` maps each
+    cited page to the number shown for it (Citations.pages). Counts the answer's factual sentences, how many cite a
+    page, how many of those the cited page's passages back (support of at least 0.5), and how many no retrieved
+    passage backs at all (support under 0.34 against every one: likely made up). A lexical check: it catches a claim
+    that is in none of the sources, not a subtle change of meaning."""
+    keep = keep or (lambda h: True)
+    shown = [h for h in hits if keep(h)]
+    by_n: dict[int, list[dict]] = {}
+    for h in shown:
+        if pages.get(h["url"]):
+            by_n.setdefault(pages[h["url"]], []).append(h)
+    sents: list[list] = []   # [sentence, the numbers it cites]
+    for part in _SENT_SPLIT.split(body or ""):
+        part = part.strip()
+        lead = re.match(r"(?:\[\d{1,2}\]\s*)+", part)
+        if lead and sents:   # "It costs $9. [1]": the marker after the full stop belongs to the sentence before it
+            sents[-1][1] += [int(x) for x in _MARK.findall(lead.group(0))]
+            part = part[lead.end():].strip()
+        if part:
+            sents.append([part, [int(x) for x in _MARK.findall(part)]])
+    out = {"sentences": 0, "cited": 0, "supported": 0, "unsupported": 0, "weak": []}
+    text_of = lambda h: f'{h.get("title", "")} {h.get("text", "")}'  # noqa: E731
+    for sent, marks in sents:
+        plain = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", _MARK.sub("", sent)).strip()
+        if len(_content_words(_FIGURE.sub(" ", plain))) < 3 and not _FIGURE.search(plain):
+            continue   # "No." or "Yes, it is." on its own: nothing to check
+        out["sentences"] += 1
+        if max((support(plain, text_of(h)) for h in shown), default=0.0) < 0.34:
+            out["unsupported"] += 1
+        if marks:
+            out["cited"] += 1
+            if max((support(plain, text_of(h)) for d in dict.fromkeys(marks) for h in by_n.get(d, [])), default=0.0) >= 0.5:
+                out["supported"] += 1
+            elif len(out["weak"]) < 3:
+                out["weak"].append(plain[:160])
+    return out
+
+
+_NEGATION = re.compile(r"\b(?:no|not|never|cannot|without|none)\b|n[’']t\b", re.I)
+
+
+def says_no(answer: str) -> bool:
+    """Whether an answer to a yes/no question says no: it starts with "No", or its first sentence is negative
+    ("WorldDigital.ai does not hold SOC 2 certification"). An answer that starts with "Yes" says yes."""
+    first = re.split(r"(?<=[.!?])\s+|\n", (answer or "").strip(), maxsplit=1)[0]
+    if re.match(r"\W*(?:yes|yep|sure|absolutely|of course|correct)\b", first, re.I):
+        return False
+    return bool(re.match(r"\W*no\b", first, re.I) or _NEGATION.search(first))
+
+
 def renumber(text: str, sources: list[dict]) -> tuple[str, list[dict]]:
     """A stored answer (ready or approved) with markers that match its source list: sources numbered 1, 2... in order
     of first use in the text, uncited ones after; a marker with no listed source is dropped. Answers written with
@@ -1810,6 +1865,7 @@ class Rag:
         if cites.moved:
             self._metric("citation_moved", 0)
         ungrounded = ungrounded_figures(text, hits, cited) if covered else []
+        facts = None if public else answer_facts(body, hits, cites.pages, cites.keep) if covered else {}
         if ungrounded:
             self._metric("ungrounded_answer", 0)
             log.warning("answer has figures not in its sources: %s", ungrounded)
@@ -1838,7 +1894,7 @@ class Rag:
                 log.warning("ready answer write failed (%s)", type(e).__name__)
                 self._metric("ready_write_error", 0)
         yield {"type": "done", "sources": srcl, "covered": covered, "undocumented": undoc, "cached": False, "related": related,
-               "ungrounded": ungrounded, "ms": ms, "first_ms": first_ms, "search_ms": search_ms, "timing": dict(getattr(self._local, "timing", {})), "hits": hits}
+               "ungrounded": ungrounded, **({} if facts is None else {"facts": facts}), "ms": ms, "first_ms": first_ms, "search_ms": search_ms, "timing": dict(getattr(self._local, "timing", {})), "hits": hits}
 
     @staticmethod
     def _ensure_ttl(coll, field: str, seconds: int) -> None:
@@ -2321,6 +2377,7 @@ class Rag:
             return {**res, "cached": done.get("cached", False), "ms": done.get("ms"), "first_ms": done.get("first_ms")}
         return {**res, "method": hits[0].get("method") if hits else None, "ms": done.get("ms"), "first_ms": done.get("first_ms"),
                 "search_ms": done.get("search_ms"), "timing": done.get("timing") or {},
+                "ungrounded": done.get("ungrounded") or [], "facts": done.get("facts") or {},
                 "passages": [{"title": h["title"], "url": h["url"], "section": h.get("section"), "score": h.get("score"),
                               "content_type": h.get("content_type"), "text": h["text"][:600]} for h in hits]}
 
@@ -2429,7 +2486,10 @@ class Rag:
     def evaluate(self, model: str | None = None, tier: str | None = None, limit: int | None = None,
                  retrieval: str | None = None, claude_key: str | None = None, save: bool = False) -> dict:
         """Golden questions. Per question: expected page retrieved (and at which rank), expected page cited,
-        expected words in the answer, and for questions we have no answer to, that the assistant says so."""
+        expected words in the answer, and for questions we have no answer to, that the assistant says so.
+        Facts are checked too: an answer fails if it has a price, percentage or duration that none of its sources
+        has, a phrase the case forbids, or the wrong yes/no ("yes_no"); and each sentence is checked against the page
+        it cites (answer_facts)."""
         cases = json.loads(EVAL_FILE.read_text())
         if limit:  # quick check (e.g. a slow model): an even spread of question types
             step = max(1, len(cases) // limit)
@@ -2443,6 +2503,8 @@ class Rag:
                                f"this test needs {len(cases)}). Run it again tomorrow, or a quick test with fewer questions.")
         results, lat, first, search_lat, stage = [], [], [], [], {}
         pos = neg = passed = hit = with_exp = cited_ok = answered_ok = unsupported = 0
+        facts_ok = made_up = covered_pos = 0
+        claims = {"sentences": 0, "cited": 0, "supported": 0, "unsupported": 0}
         rr_sum = 0.0
         def ask(c):
             self._local.tier, self._local.retrieval, self._local.claude_key = tier, retrieval, claude_key
@@ -2496,14 +2558,30 @@ class Rag:
             cited = not exp or any(e in u for u in urls for e in exp)
             cited_ok += cited
             # an expected word may list alternatives: "meta|facebook" passes on either
-            miss = [w for w in c.get("expect", []) if not any(x.strip().lower() in a["answer"].lower() for x in w.split("|"))]
+            low = a["answer"].lower()
+            miss = [w for w in c.get("expect", []) if not any(x.strip().lower() in low for x in w.split("|"))]
             answered = not miss and a.get("covered", True)
             answered_ok += answered
-            ok = answered and cited and (not exp or rank is not None)
+            # the facts: no made-up figure, nothing the case forbids, the right yes or no
+            bad_figs = a.get("ungrounded") or []
+            banned = [f for f in c.get("forbid", []) if f.strip().lower() in low]
+            wrong_yn = bool(c.get("yes_no")) and says_no(a["answer"]) != (c["yes_no"] == "no")
+            factual = not bad_figs and not banned and not wrong_yn
+            facts_ok += factual
+            if a.get("covered", True):
+                covered_pos += 1
+                made_up += bool(bad_figs)
+            fa = a.get("facts") or {}
+            for k in claims:
+                claims[k] += int(fa.get(k) or 0)
+            ok = answered and cited and (not exp or rank is not None) and factual
             passed += ok
             why = ("" if ok else "answer missing: " + ", ".join(miss) if miss else "said the site does not cover it" if not a.get("covered", True)
+                   else "made-up figure: " + ", ".join(bad_figs) if bad_figs else "says what it must not: " + ", ".join(banned) if banned
+                   else f'says {"yes" if c["yes_no"] == "no" else "no"}, the site says {c["yes_no"]}' if wrong_yn
                    else "right page not found" if exp and rank is None else "right page not cited" if not cited else "")
             results.append({"q": c["q"], "ok": ok, "tag": c.get("tag", ""), "why": why, "missing": miss, "rank": rank, "source_ok": cited,
+                            "factual": factual, **({"made_up": bad_figs} if bad_figs else {}), **({"weak_claims": fa["weak"]} if fa.get("weak") else {}),
                             "answer": a["answer"][:300], "sources": urls[:3], "ms": ms})
         # Speed is measured separately, one question at a time (answers in parallel are slower and would mislead):
         # a fixed sample of the first SPEED_SAMPLE non-trick questions, asked fresh.
@@ -2533,6 +2611,12 @@ class Rag:
                   "metrics": {"retrieval_hit_rate": pct(hit, with_exp), "mrr": round(rr_sum / with_exp, 2) if with_exp else None,
                               "citation_accuracy": pct(cited_ok, pos), "answer_accuracy": pct(answered_ok, pos),
                               "unsupported_answer_rate": pct(unsupported, neg),
+                              # the facts in answered questions: no made-up figure, no forbidden phrase, the right yes/no
+                              "factual_accuracy": pct(facts_ok, pos), "made_up_figure_rate": pct(made_up, covered_pos),
+                              # sentence level: share that cite a page, cited ones that page backs, ones no source backs
+                              "claims_cited": pct(claims["cited"], claims["sentences"]),
+                              "claim_support": pct(claims["supported"], claims["cited"]),
+                              "unsupported_claims": pct(claims["unsupported"], claims["sentences"]),
                               "avg_ms": round(sum(lat) / len(lat)) if lat else None,
                               "p95_ms": lat[min(len(lat) - 1, int(len(lat) * 0.95))] if lat else None,
                               "first_words_ms": round(sum(first) / len(first)) if first else None,

@@ -234,6 +234,21 @@ assistant must say it doesn't know. Reported metrics:
 - **Answer accuracy:** the expected words appear, and the answer is marked covered.
 - **Unsupported-answer rate:** the share of negative questions that got answered anyway. This is the
   hallucination check.
+- **Factual accuracy:** the share of answerable questions whose answer gets the facts right. A question fails,
+  even with the expected words, when the answer:
+  - has a price, percentage or duration that none of its cited sources has (`made_up_figure_rate` is the share of
+    covered answers with one);
+  - contains a phrase the case lists in `forbid` (for example "10 keywords for free" when only 3 are free);
+  - gives the wrong yes or no, for a case with `yes_no: "yes"` or `"no"`. An answer says no when it starts with
+    "No" or its first sentence is negative ("does not hold SOC 2 certification"). 13 cases have one, each checked
+    against the live help pages.
+- **Sentence checks** (`answer_facts`, lexical, no model call), over all answers:
+  - `claims_cited`: the share of factual sentences that cite a page;
+  - `claim_support`: of those, the share whose cited page's passages contain at least half the sentence's content
+    words and all of its figures;
+  - `unsupported_claims`: the share of sentences that no retrieved passage backs (under a third of their words).
+  These catch a claim that is in no source. They don't catch a subtle change of meaning, so they are reported, not
+  used to pass or fail a question. Each result lists up to 3 weakly backed sentences (`weak_claims`).
 - **Latency:** average and p95 per answer.
 
 ## Security

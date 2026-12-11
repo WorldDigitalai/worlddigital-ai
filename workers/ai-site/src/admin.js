@@ -363,6 +363,7 @@ ${removed ? `<details style="margin-top:8px"><summary>Pages removed in the last 
 <div class="card" style="margin-top:14px"><h2 class="h" style="font-size:20px">Answer quality</h2>${ev ? grid([
     stat('Test questions passed', `${n(ev.passed)}/${n(ev.total)}`, `${ev.score}% · ${esc(fmt(ev.at))}`), stat('Right page found', pc(em.retrieval_hit_rate), `rank score ${em.mrr == null ? '–' : em.mrr}`),
     stat('Right page cited', pc(em.citation_accuracy)), stat('Answer correct', pc(em.answer_accuracy)),
+    stat('Facts right', pc(em.factual_accuracy), 'no made-up price or figure, right yes or no'), stat('Sentences backed by the page they cite', pc(em.claim_support), `${pc(em.claims_cited)} of sentences cite a page`),
     stat('Made-up answers', pc(em.unsupported_answer_rate), 'to questions the site does not cover'), stat('First words shown', ms(em.first_words_ms), `slowest 5%: ${ms(em.first_words_p95_ms)}`), stat('Full answer written', ms(em.avg_ms), `slowest 5%: ${ms(em.p95_ms)}`)]) : '<p class="muted">Not run yet.</p>'}
 <p style="margin-top:12px"><button type="button" class="btn" id="evalb">Run quality test</button> <span id="emsg" class="muted"></span></p><div id="evout"></div></div>
 <div class="card" id="providers" style="margin-top:14px"><h2 class="h" style="font-size:20px">AI providers and controls</h2>

@@ -93,7 +93,15 @@
    "keyword-research",
    "/tools"
   ],
-  "tag": "core"
+  "tag": "core",
+  "forbid": [
+   "10 keywords for free",
+   "10 free keywords",
+   "all 10 keywords free",
+   "all ten keywords free",
+   "all 10 keywords are free",
+   "all ten keywords are free"
+  ]
  },
  {
   "q": "What does the content generator cost?",
@@ -118,7 +126,8 @@
   "expect": [
    "contract"
   ],
-  "tag": "core"
+  "tag": "core",
+  "yes_no": "no"
  },
  {
   "q": "Is the SEO report free?",
@@ -129,7 +138,8 @@
    "free-seo-report",
    "/tools"
   ],
-  "tag": "core"
+  "tag": "core",
+  "yes_no": "yes"
  },
  {
   "q": "Can you integrate with Epic using FHIR?",
@@ -230,7 +240,8 @@
    "/houston",
    "/murfreesboro"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "yes"
  },
  {
   "q": "What is your phone number?",
@@ -269,7 +280,8 @@
    "/houston",
    "/murfreesboro"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "no"
  },
  {
   "q": "Will I still own my Google accounts?",
@@ -315,7 +327,8 @@
   "urls": [
    "free-seo-report"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "no"
  },
  {
   "q": "What should I do after I get my SEO audit?",
@@ -390,7 +403,8 @@
   "urls": [
    "/tools"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "no"
  },
  {
   "q": "How much does custom software cost?",
@@ -964,7 +978,8 @@
    "free-seo-report",
    "/tools"
   ],
-  "tag": "reworded"
+  "tag": "reworded",
+  "yes_no": "yes"
  },
  {
   "q": "wat is GEO",
@@ -1162,7 +1177,8 @@
    "ai-seo-agency",
    "google-ads-agency"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "no"
  },
  {
   "q": "What is SEM?",
@@ -1183,7 +1199,8 @@
    "/help",
    "/about"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "yes"
  },
  {
   "q": "Can you build a booking app for a yoga studio with payments?",
@@ -1214,7 +1231,8 @@
   "urls": [
    "help"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "yes"
  },
  {
   "q": "Are you SOC 2 certified?",
@@ -1224,7 +1242,8 @@
   "urls": [
    "help"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "no"
  },
  {
   "q": "Who can see my accounts and data?",
@@ -1256,7 +1275,8 @@
    "multi-location",
    "multiple-locations"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "yes"
  },
  {
   "q": "Is there a minimum contract length?",
@@ -1278,7 +1298,8 @@
    "ehr-emr",
    "llms-full"
   ],
-  "tag": "page"
+  "tag": "page",
+  "yes_no": "yes"
  },
  {
   "q": "How much notice do I need to give to cancel?",

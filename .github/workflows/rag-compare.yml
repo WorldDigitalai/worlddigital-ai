@@ -1,11 +1,18 @@
 name: Knowledge base embedding comparison
-# Side-by-side retrieval test on the golden questions (backend/app/rag_eval.json):
-# the current embedding model (OpenAI) against BGE-M3 on Cloudflare Workers AI, each with and without the reranker.
-# Uses a separate embedding field and index: the website and chat keep using the current model.
+# Embedding benchmark (backend Rag.compare): the current embedding model (OpenAI) against BGE-M3 on Cloudflare
+# Workers AI, in seven variants (hybrid search as answers use it, hybrid + reranker, meaning only, keywords only),
+# scored on the six passages an answer would read. Uses a separate embedding field and index: the website and chat
+# keep using the current model. Embedding and reranking only, no answers are written: it costs well under a cent.
+# Logs show quality and speed, and cost only as a ratio; the admin API has the full report.
 # "cleanup" removes the test data again.
 on:
   workflow_dispatch:
     inputs:
+      set:
+        description: "Questions: golden (quality test), holdout (never used for tuning) or multilingual"
+        type: choice
+        options: [golden, holdout, multilingual]
+        default: golden
       cleanup:
         description: "Remove the test index and embeddings instead"
         type: boolean
@@ -23,28 +30,43 @@ jobs:
       - name: Compare
         env:
           CLEANUP: ${{ inputs.cleanup == true }}
+          SET: ${{ inputs.set }}
         run: |
           set +e
           curl -s -o /dev/null "$API/api/tools/health"
-          body='{}'; [ "$CLEANUP" = "true" ] && body='{"action":"cleanup"}'
-          for i in $(seq 1 12); do
+          body=$(jq -cn --arg s "$SET" '{set: $s}'); [ "$CLEANUP" = "true" ] && body='{"action":"cleanup"}'
+          for i in $(seq 1 60); do
             code=$(curl -s -o out.json -w "%{http_code}" -X POST "$API/api/admin/rag/compare" -H "x-internal-token: $TOKEN" -H "content-type: application/json" -d "$body" --max-time 295)
             [ "$code" = "200" ] || { echo "::error::compare returned $code: $(head -c 400 out.json)"; exit 1; }
             [ "$CLEANUP" = "true" ] && { echo "::notice title=Cleanup::$(cat out.json)"; exit 0; }
-            [ "$(jq -r .ready out.json)" = "true" ] && break
-            echo "try $i: $(jq -r '.message // .index' out.json) (embedded $(jq -r .embedded out.json))"; sleep 20
+            if [ "$(jq -r .ready out.json)" != "true" ]; then
+              echo "try $i: $(jq -r '.message // .index' out.json) (embedded $(jq -r .embedded out.json))"; sleep 20; continue
+            fi
+            [ "$(jq -r .finished out.json)" = "true" ] && break
+            echo "$(jq -r .done out.json) of $(jq -r .total out.json) questions done"
+            body=$(jq -c '{run: .run}' out.json)
           done
           python3 - <<'PY'
           import json
           d = json.load(open("out.json"))
-          if not d.get("ready"):
-              raise SystemExit("::error::the test index did not become ready")
-          print(f"::notice title=Embedding comparison::{d['questions']} questions; " + " | ".join(
-              f"{v['variant']}: hit {v['hit_rate']}%, MRR {v['mrr']}, {v['avg_ms']} ms" + (f", {v['errors']} errors" if v['errors'] else "")
-              for v in d["variants"]))
-          labels = [v["variant"] for v in d["variants"]]
-          print("rank of the expected page per question (- = not in top 6):")
-          print(" | ".join(labels))
+          if not d.get("finished"):
+              raise SystemExit("::error::the comparison did not finish")
+          rows = d["variants"]
+          def line(v):
+              s = (f"{v['variant']}: top-1 {v['hit1']}%, top-3 {v['hit3']}%, top-6 {v['hit_rate']}%, MRR {v['mrr']}, nDCG {v['ndcg']}, "
+                   f"on-topic {v['on_topic']}%, {v['avg_ms']} ms (p95 {v['p95_ms']})")
+              if "better" in v:
+                  s += f"; vs answers now: {v['better']} better, {v['worse']} worse" + (f", p={v['p']}" if v["p"] is not None else "")
+              return s + (f", {v['errors']} errors" if v["errors"] else "")
+          print(f"::notice title=Embedding comparison ({d['set']}, {d['questions']} questions)::" + " | ".join(line(v) for v in rows))
+          c = d["cost"]["price_per_million_tokens"]
+          (m, pm), (a, pa) = list(c.items())[:2]
+          if pm:
+              print(f"Price per token: {a} is {pa / pm:.2f}x {m} (list prices). Vector sizes: {d['cost']['dims']}")
+          for lang, per in (d.get("by_language") or {}).items():
+              print(f"{lang}: " + " | ".join(f"{v['variant']}: top-6 {per[v['id']]['hit_rate']}%, MRR {per[v['id']]['mrr']}" for v in rows))
+          print("Rank of the first right page per question (- = not in the 6 passages):")
+          print(" | ".join(v["id"] for v in rows))
           for r in d["per_question"]:
-              print(" | ".join("-" if r["ranks"].get(l) is None else str(r["ranks"][l]) for l in labels) + "   " + r["q"][:70])
+              print(" | ".join("-" if r["ranks"].get(v["id"]) is None else str(r["ranks"][v["id"]]) for v in rows) + f"   [{r['lang']}] " + r["q"][:70])
           PY

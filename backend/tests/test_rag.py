@@ -606,25 +606,51 @@ def test_reranker_reorders_and_is_optional(env, monkeypatch):
     assert hits and not hits[0]["method"].endswith("+rerank")
 
 
-def test_side_by_side_comparison_and_cleanup(env, monkeypatch, tmp_path):
+def test_embedding_benchmark_in_batches_and_cleanup(env, monkeypatch, tmp_path):
     c, w = env
     c.post("/api/admin/rag/index", headers=H, json={})
     cases = [{"q": "How much is keyword research?", "urls": ["/tools"]}, {"q": "Do you build Epic FHIR apps?", "urls": ["/ehr-emr-integration"]},
              {"q": "What is the CEO's salary?", "negative": True}]
     f = tmp_path / "eval.json"; f.write_text(json.dumps(cases))
-    monkeypatch.setattr(rag_mod, "EVAL_FILE", f)
-    d = c.post("/api/admin/rag/compare", headers=H, json={}).json()
-    assert d["ready"] and d["questions"] == 2 and d["embedded"] > 0
-    names = [v["variant"] for v in d["variants"]]
-    assert names == ["text-embedding-3-small", "text-embedding-3-small + rerank", "@cf/baai/bge-m3", "@cf/baai/bge-m3 + rerank"]
-    assert all(v["hit_rate"] == 100 and v["errors"] == 0 for v in d["variants"])
+    monkeypatch.setitem(rag_mod.COMPARE_SETS, "golden", f)
+    seen = []
+    real = rag_mod.Rag._query_vector
+    monkeypatch.setattr(rag_mod.Rag, "_query_vector", lambda self, q, m, fresh=False: seen.append((m, fresh)) or real(self, q, m, fresh))
+    post = lambda b: c.post("/api/admin/rag/compare", headers=H, json=b).json()  # noqa: E731
+    d = rag_mod.Rag(main.settings(), db()).compare(None, "golden", budget_s=0)   # out of time at once: still one question
+    assert d["ready"] and d["finished"] is False and d["done"] == 1 and d["total"] == 2 and d["run"]
+    assert c.post("/api/admin/rag/compare", headers=H, json={"run": "nope"}).status_code == 409
+    d = post({"run": d["run"]})
+    assert d["finished"] and d["questions"] == 2 and d["embedded"] > 0 and d["set"] == "golden"
+    v = {r["id"]: r for r in d["variants"]}
+    assert list(v) == ["main_h", "main_hr", "main_v", "alt_h", "alt_hr", "alt_v", "text"]
+    assert "(answers now)" in v["main_h"]["variant"] and v["alt_h"]["model"] == "@cf/baai/bge-m3"
+    for k in ("main_h", "main_v", "alt_h", "alt_v"):
+        assert v[k]["hit_rate"] == 100 and v[k]["errors"] == 0 and v[k]["mrr"] > 0 and 0 < v[k]["ndcg"] <= 1, k
+    assert v["text"]["errors"] == 2   # no keyword index in the test database: counted as misses, not a crash
+    assert "better" in v["alt_h"] and "better" not in v["main_h"]
+    assert {m for m, _ in seen} == {"text-embedding-3-small", "@cf/baai/bge-m3"} and all(fr for _, fr in seen)   # always fresh
+    cost = d["cost"]
+    assert cost["price_per_million_tokens"] == {"text-embedding-3-small": 0.02, "@cf/baai/bge-m3": 0.012} and cost["knowledge_base_tokens"] > 0
+    assert cost["dims"] == {"text-embedding-3-small": 1536, "@cf/baai/bge-m3": 1024}
+    assert all(q["ranks"]["main_h"] for q in d["per_question"]) and all(q["ranks"]["text"] is None for q in d["per_question"])
     ch = db()["rag_chunks"].find_one()
     assert len(ch["embedding_alt"]) == 1024 and len(ch["embedding"]) == rag_mod.DIMS  # the live embedding is untouched
-    again = c.post("/api/admin/rag/compare", headers=H, json={}).json()
-    assert again["embedded"] == 0  # unchanged chunks are not embedded twice
+    assert post({})["embedded"] == 0  # unchanged chunks are not embedded twice
     assert c.get("/api/admin/rag", headers=H).json()["compare"]["questions"] == 2
+    # benchmark searches stay out of the visitor search counts
+    assert not sum(m.get("search", 0) for m in db()["rag_meta"].find({"_id": {"$regex": "^metrics:"}}))
+    assert c.post("/api/admin/rag/compare", headers=H, json={"set": "nope"}).status_code == 400
     assert c.post("/api/admin/rag/compare", headers=H, json={"action": "cleanup"}).json()["removed"] > 0
     assert not db()["rag_chunks"].find_one({"embedding_alt": {"$exists": True}})
+
+
+def test_benchmark_math():
+    assert rag_mod._sign_test(0, 0) is None and rag_mod._sign_test(5, 5) == 1.0
+    assert rag_mod._sign_test(10, 0) == 0.002 and rag_mod._sign_test(0, 10) == 0.002 and rag_mod._sign_test(7, 3) == 0.344
+    assert rag_mod._pctl([], 50) is None and rag_mod._pctl([5, 1, 3], 50) == 3 and rag_mod._pctl(list(range(1, 101)), 95) == 95
+    hits = [{"url": u} for u in ["/a", "/a", "/a", "/b", "/c", "/a", "/d", "/e", "/f"]]
+    assert [h["url"] for h in rag_mod.per_page(hits, 6)] == ["/a", "/a", "/b", "/c", "/d", "/e"]
 
 
 def test_snippet():

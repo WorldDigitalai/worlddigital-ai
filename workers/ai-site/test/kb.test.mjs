@@ -201,3 +201,20 @@ test('web research form: off until Gemini has a switch and a cap, safe links, Go
   assert.match(on, /setAttribute\('sandbox','allow-popups allow-popups-to-escape-sandbox'\)/);   // no scripts, no same-origin
   assert.match(on, /rel='noopener noreferrer'/);
 });
+
+test('embedding comparison table: variants, significance and list-price costs', async () => {
+  const compare = { set: 'golden', questions: 104, at: '2026-12-11T10:00:00Z', variants: [
+    { id: 'main_h', variant: 'OpenAI small · hybrid (answers now)', hit1: 70, hit_rate: 95, mrr: 0.81, on_topic: 60, avg_ms: 420 },
+    { id: 'alt_h', variant: 'BGE-M3 · hybrid', hit1: 75, hit_rate: 97, mrr: 0.85, on_topic: 64, avg_ms: 380, better: 12, worse: 2, p: 0.013 },
+    { id: 'text', variant: 'Keywords <b>only</b>', hit1: 50, hit_rate: 80, mrr: 0.6, on_topic: 40, avg_ms: 90, better: 1, worse: 20, p: 0 }],
+    cost: { per_1000_searches_usd: { 'text-embedding-3-small': 0.00008, '@cf/baai/bge-m3': 0.000048 }, rerank_per_1000_searches_usd: 0.0405,
+      embed_knowledge_base_usd: { 'text-embedding-3-small': 0.0021, '@cf/baai/bge-m3': 0.0013 } } };
+  const h = await (await kbPage('N', ed, { ...st, compare }, {}, [], [])).text();
+  assert.match(h, /Embedding comparison/);
+  assert.match(h, /BGE-M3 · hybrid<\/td><td>75%<\/td><td>97%<\/td><td>0.85<\/td><td>64%<\/td><td>0.4 s<\/td><td>12 better, 2 worse <b>\(likely real\)<\/b>/);
+  assert.ok(h.includes('Keywords &lt;b&gt;only&lt;/b&gt;'));
+  assert.match(h, /@cf\/baai\/bge-m3 \$0.000048/);
+  assert.match(h, /the reranker adds \$0.04\. Embedding the whole knowledge base once: text-embedding-3-small \$0.0021 · @cf\/baai\/bge-m3 \$0.0013\. List prices/);
+  const none = await (await kbPage('N', ed, st, {}, [], [])).text();
+  assert.ok(!none.includes('Embedding comparison'));
+});

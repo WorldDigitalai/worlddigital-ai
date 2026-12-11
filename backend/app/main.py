@@ -669,12 +669,14 @@ async def rag_warm(request: Request):
 
 @app.post("/api/admin/rag/compare", dependencies=[Depends(guard)])
 async def rag_compare(request: Request):
-    """Side-by-side test of the current embedding model against RAG_COMPARE_MODEL (default BGE-M3 on Workers AI).
+    """Embedding benchmark: the current model against RAG_COMPARE_MODEL (default BGE-M3 on Workers AI).
+    {"set": "golden"|"holdout"|"multilingual"} starts one; pass back {"run": id} until "finished".
     {"action": "cleanup"} removes the test data."""
     b = await body_of(request)
     if b.get("action") == "cleanup":
         return json_ok(await run_in_threadpool(_rag_call, lambda: rag().compare_cleanup()))
-    return json_ok(await run_in_threadpool(_rag_call, lambda: rag().compare()))
+    run, which = str(b.get("run") or "")[:20] or None, str(b.get("set") or "golden")[:20]
+    return json_ok(await run_in_threadpool(_rag_call, lambda: rag().compare(run, which)))
 
 
 @app.post("/api/admin/rag/research", dependencies=[Depends(guard)])

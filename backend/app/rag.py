@@ -159,13 +159,31 @@ ANSWER_CHARS = int(os.environ.get("RAG_ANSWER_CHARS") or 1200)   # characters pe
 ALT_MODEL = os.environ.get("RAG_COMPARE_MODEL", "@cf/baai/bge-m3")  # side-by-side test (Rag.compare)
 
 # Chunking (about 4 characters per token)
-CHUNK_TOKENS = int(os.environ.get("RAG_CHUNK_TOKENS") or (450 if EMBED_MODEL.startswith("@cf/") else 550))  # Workers AI reads 512 tokens max
+# The English BGE models on Workers AI read at most 512 tokens, so their chunks are smaller. BGE-M3 reads up to
+# 60,000 (Cloudflare's model page, 2026-12-11) and keeps the usual size, as the embedding benchmark tests it.
+SHORT_INPUT_MODELS = ("@cf/baai/bge-small-en-v1.5", "@cf/baai/bge-base-en-v1.5", "@cf/baai/bge-large-en-v1.5")
+CHUNK_TOKENS = int(os.environ.get("RAG_CHUNK_TOKENS") or (450 if EMBED_MODEL in SHORT_INPUT_MODELS else 550))
 OVERLAP_TOKENS = int(os.environ.get("RAG_CHUNK_OVERLAP_TOKENS") or 80)
 CHUNK_CHARS = CHUNK_TOKENS * 4
 OVERLAP = OVERLAP_TOKENS * 4
 
 INDEX_NAME = "rag_vector"
 ALT_INDEX = "rag_vector_alt"   # second embedding (ALT_MODEL) for the side-by-side test only
+# Embedding benchmark (Rag.compare): id, label, model (main = EMBED_MODEL, alt = ALT_MODEL, None = no embedding),
+# search mode and reranker. main_h is what written answers use today.
+_SHORT = {"text-embedding-3-small": "OpenAI small", "text-embedding-3-large": "OpenAI large", "@cf/baai/bge-m3": "BGE-M3"}
+_M, _A = _SHORT.get(EMBED_MODEL, EMBED_MODEL), _SHORT.get(ALT_MODEL, ALT_MODEL)
+COMPARE_VARIANTS = [("main_h", f"{_M} · hybrid" + (" (answers now)" if ANSWER_RETRIEVAL == "hybrid" and not RERANK_ANSWERS else ""),
+                     "main", "hybrid", False),
+                    ("main_hr", f"{_M} · hybrid + rerank", "main", "hybrid", True),
+                    ("main_v", f"{_M} · meaning only", "main", "vector", False),
+                    ("alt_h", f"{_A} · hybrid", "alt", "hybrid", False),
+                    ("alt_hr", f"{_A} · hybrid + rerank", "alt", "hybrid", True),
+                    ("alt_v", f"{_A} · meaning only", "alt", "vector", False),
+                    ("text", "Keywords only", None, "text", False)]
+COMPARE_WIDE = 12   # passages found per question, as for written answers, before the 2-per-page cap
+# Cloudflare Workers AI list prices, $ per million input tokens (pricing page, updated 2026-12-09)
+WORKERS_AI_PRICES = {"@cf/baai/bge-m3": 0.012, "@cf/baai/bge-reranker-base": 0.003}
 TEXT_INDEX = "rag_text"
 SCHEMA = 5          # page record format; pages stored with an older one are re-processed by the next sync
 FILTER_FIELDS = ("source", "content_type", "category", "language")
@@ -177,6 +195,10 @@ QUESTION_TTL = timedelta(days=180)
 EVAL_WORKERS = int(os.environ.get("RAG_EVAL_WORKERS") or 6)
 SPEED_SAMPLE = int(os.environ.get("RAG_EVAL_SPEED_SAMPLE") or 20)
 EVAL_FILE = pathlib.Path(__file__).with_name("rag_eval.json")
+# Question sets for the embedding benchmark: golden = the quality test's questions; holdout = questions kept out of
+# all tuning (see rag_eval_holdout.json); multilingual = golden questions with translations
+COMPARE_SETS = {"golden": EVAL_FILE, "holdout": EVAL_FILE.with_name("rag_eval_holdout.json"),
+                "multilingual": EVAL_FILE.with_name("rag_eval_multilingual.json")}
 MAX_ERRORS = 50
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
@@ -422,6 +444,32 @@ def now():
 
 def _iso(d):
     return d.isoformat() if isinstance(d, datetime) else d
+
+
+def _pctl(xs: list, p: float) -> int | None:
+    """Nearest-rank percentile of a list of milliseconds (None when empty)."""
+    xs = sorted(x for x in xs if x is not None)
+    return int(xs[min(len(xs) - 1, max(0, math.ceil(p / 100 * len(xs)) - 1))]) if xs else None
+
+
+def _sign_test(better: int, worse: int) -> float | None:
+    """Two-sided exact sign test over the questions where two variants differ (ties left out): the chance of a split
+    at least this uneven if neither variant were really better. Below 0.05 is unlikely to be luck."""
+    n = better + worse
+    if not n:
+        return None
+    return round(min(1.0, 2 * sum(math.comb(n, i) for i in range(min(better, worse) + 1)) / 2 ** n), 3)
+
+
+def per_page(hits: list[dict], want: int, most: int = 2) -> list[dict]:
+    """The first `want` hits with at most `most` passages per page, so one long page can't crowd out the page that
+    has the answer (written answers, and the embedding comparison, which scores what an answer would read)."""
+    out, seen = [], {}
+    for h in hits:
+        if seen.get(h["url"], 0) < most:
+            seen[h["url"]] = seen.get(h["url"], 0) + 1
+            out.append(h)
+    return out[:want]
 
 
 def _ms(t0: float) -> int:
@@ -1486,9 +1534,11 @@ class Rag:
 
     def search(self, query: str, k: int = 6, sources=None, *, types=None, categories=None, language=None,
                allow_internal: bool = False, variant: str = "main", rerank_hits: bool | None = None,
-               fresh: bool = False, query_vector: list[float] | None = None) -> list[dict]:
+               fresh: bool = False, query_vector: list[float] | None = None, mode: str = "hybrid",
+               record: bool = True) -> list[dict]:
         """Hybrid retrieval. variant "alt" searches the side-by-side embedding (ALT_MODEL, see compare());
-        rerank_hits re-sorts a wider candidate set with the Workers AI reranker (default: RAG_RERANK)."""
+        rerank_hits re-sorts a wider candidate set with the Workers AI reranker (default: RAG_RERANK).
+        mode "vector" skips the keyword half (meaning only); record=False keeps a test out of the search counts."""
         t0 = time.monotonic()
         query = " ".join(str(query or "").split())[:500]
         if not query:
@@ -1500,7 +1550,7 @@ class Rag:
         flt = {"source": srcs, **self._filters(types, categories, language)}
         alt = variant == "alt"
         index, path = (ALT_INDEX, "embedding_alt") if alt else (INDEX_NAME, "embedding")
-        q = query_vector if query_vector is not None and not alt else self._query_vector(query, ALT_MODEL if alt else EMBED_MODEL, fresh)
+        q = query_vector if query_vector is not None else self._query_vector(query, ALT_MODEL if alt else EMBED_MODEL, fresh)
         timing = self._local.timing = {"embed_ms": _ms(t0)}
         t1 = time.monotonic()
         proj = {"_id": 0, "url": 1, "title": 1, "section": 1, "text": 1, "source": 1, "content_type": 1, "category": 1, "published_at": 1}
@@ -1510,14 +1560,15 @@ class Rag:
         text_stage = self._text_stage(query, flt)
         allowed = lambda h: all(h.get(f) in v for f, v in flt.items())  # noqa: E731  belt and braces on isolation
         hits, method = [], ""
-        try:  # hybrid: meaning + exact words, fused by rank
-            hits = list(self.chunks.aggregate([
-                {"$rankFusion": {"input": {"pipelines": {"vector": [vec_stage], "text": [text_stage, {"$limit": max(want * 2, 10)}]}},
-                                 "combination": {"weights": {"vector": 0.6, "text": 0.4}}, "scoreDetails": False}},
-                {"$limit": want}, {"$project": {**proj, "score": {"$meta": "score"}}}]))
-            method = "hybrid"
-        except Exception as e:  # noqa: BLE001
-            log.info("hybrid search unavailable (%s)", type(e).__name__)
+        if mode == "hybrid":
+            try:  # meaning + exact words, fused by rank
+                hits = list(self.chunks.aggregate([
+                    {"$rankFusion": {"input": {"pipelines": {"vector": [vec_stage], "text": [text_stage, {"$limit": max(want * 2, 10)}]}},
+                                     "combination": {"weights": {"vector": 0.6, "text": 0.4}}, "scoreDetails": False}},
+                    {"$limit": want}, {"$project": {**proj, "score": {"$meta": "score"}}}]))
+                method = "hybrid"
+            except Exception as e:  # noqa: BLE001
+                log.info("hybrid search unavailable (%s)", type(e).__name__)
         if not hits:
             try:
                 hits = list(self.chunks.aggregate([dict(vec_stage, **{"$vectorSearch": {**vec_stage["$vectorSearch"], "limit": want}}),
@@ -1547,7 +1598,8 @@ class Rag:
                 log.info("rerank skipped: %s", e)
         timing["rerank_ms"] = _ms(t2)
         out = [dict(h, method=method) for h in hits[:k]]
-        self._metric("search", _ms(t0))
+        if record:
+            self._metric("search", _ms(t0))
         return out
 
     _QVEC: "dict[tuple[str, str], list[float]]" = {}   # recent query embeddings (per instance), newest last
@@ -1779,13 +1831,7 @@ class Rag:
                     raise
                 self._metric("embed_error", 0)
                 wide = self.text_search(" ".join(question.split())[:300], min(want * 2, 12), srcs)
-            # at most 2 passages per page, so one long page cannot crowd out the page that has the answer
-            hits, per_url = [], {}
-            for h in wide:
-                if per_url.get(h["url"], 0) < 2:
-                    per_url[h["url"]] = per_url.get(h["url"], 0) + 1
-                    hits.append(h)
-            hits = hits[:want]
+            hits = per_page(wide, want)
         search_ms = _ms(t0)
         tenant = srcs[0].startswith("tenant:")
         who = self._tenant(srcs[0].split(":", 1)[1])["name"] if tenant else "WorldDigital.ai"
@@ -2684,58 +2730,173 @@ class Rag:
             return "updated"
         return "ready" if cur.get("queryable") else (cur.get("status") or "building").lower()
 
-    def _alt_backfill(self, sources: list[str]) -> int:
-        """Embed every chunk of `sources` with ALT_MODEL into embedding_alt (only chunks that changed since last time)."""
+    def _alt_backfill(self, sources: list[str]) -> tuple[int, int]:
+        """Embed every chunk of `sources` with ALT_MODEL into embedding_alt (only chunks that changed since last time).
+        Returns (chunks embedded, characters sent)."""
         todo = list(self.chunks.find({"source": {"$in": sources}, "$or": [
             {"embedding_alt_model": {"$ne": ALT_MODEL}}, {"$expr": {"$ne": ["$embedding_alt_hash", "$text_hash"]}}]},
             {"_id": 1, "title": 1, "text": 1, "text_hash": 1}))
+        chars = 0
         for i in range(0, len(todo), 32):
             batch = todo[i:i + 32]
-            vecs = self._embed([f"{d['title']}\n{d['text']}" for d in batch], ALT_MODEL)
+            texts = [f"{d['title']}\n{d['text']}" for d in batch]
+            vecs = self._embed(texts, ALT_MODEL)
+            chars += sum(len(t) for t in texts)
             for d, v in zip(batch, vecs):
                 self.chunks.update_one({"_id": d["_id"]}, {"$set": {"embedding_alt": v, "embedding_alt_model": ALT_MODEL,
                                                                    "embedding_alt_hash": d.get("text_hash")}})
-        return len(todo)
+        return len(todo), chars
 
-    def compare(self, wait_s: int = 30) -> dict:
-        """Side-by-side retrieval test on the golden questions (rag_eval.json): the current embedding model against
-        ALT_MODEL, each with and without the reranker. Changes nothing the website uses (a separate field and index).
-        Per variant: hit rate (expected page in the top 6), MRR, and average search time."""
-        cases = [c for c in json.loads(EVAL_FILE.read_text()) if not c.get("negative") and (c.get("urls") or c.get("source"))]
-        sources = sorted({x for c in cases for x in (c.get("sources") or ["ai"])})
+    def _bench_cases(self, which: str) -> list[dict]:
+        """Questions with the page(s) that answer them: {q, urls (any one is right), sources, lang}."""
+        f = COMPARE_SETS.get(which)
+        if f is None:
+            raise ApiError("bad set", 400, f"Question set must be one of: {', '.join(COMPARE_SETS)}")
+        if not f.exists():
+            raise ApiError("no set", 400, f"The {which} question set isn't there yet ({f.name}).")
+        out = []
+        for c in json.loads(f.read_text()):
+            urls = c.get("urls") or ([c["source"]] if c.get("source") else [])
+            if c.get("negative") or not urls:
+                continue
+            for lang, q in [("en", c["q"])] + sorted((c.get("translations") or {}).items()):
+                out.append({"q": q, "urls": urls, "sources": c.get("sources") or ["ai"], "lang": lang})
+        return out
+
+    def _bench_one(self, c: dict) -> dict:
+        """One question through every variant: a fresh query embedding per model (timed, never from memory), then
+        the passages an answer would read (12 found, at most 2 per page, first 6), scored against the right pages."""
+        q, exp, srcs = c["q"], c["urls"], c["sources"]
+        emb, vec = {}, {}
+        for key, model in (("main", EMBED_MODEL), ("alt", ALT_MODEL)):
+            t = time.monotonic()
+            try:
+                vec[key] = self._query_vector(q, model, fresh=True)
+                emb[key] = _ms(t)
+            except ApiError:
+                vec[key] = None
+        out = {}
+        for vid, _label, key, mode, rr in COMPARE_VARIANTS:
+            if key and vec.get(key) is None:
+                out[vid] = None
+                continue
+            try:
+                wide = (self.text_search(q, COMPARE_WIDE, srcs) if mode == "text" else
+                        self.search(q, COMPARE_WIDE, srcs, variant=key, mode=mode, rerank_hits=rr, query_vector=vec[key], record=False))
+            except Exception as e:  # noqa: BLE001  one failed variant is counted, not fatal
+                log.info("comparison %s failed (%s)", vid, type(e).__name__)
+                out[vid] = None
+                continue
+            tm = dict(getattr(self._local, "timing", None) or {})
+            hits = per_page(wide, ANSWER_SOURCES)
+            match = [any(e in h["url"] for e in exp) for h in hits]
+            out[vid] = {"rank": next((i + 1 for i, m in enumerate(match) if m), None),
+                        "on": round(sum(match) / len(hits), 3) if hits else 0.0,
+                        "db": int(tm.get("db_ms") or 0), "rr": int(tm.get("rerank_ms") or 0) if rr else 0}
+        return {"q": q, "lang": c["lang"], "emb": emb, "v": out}
+
+    def compare(self, run: str | None = None, which: str = "golden", budget_s: float = 200, wait_s: int = 30) -> dict:
+        """Embedding benchmark: the current model (OpenAI) against ALT_MODEL (BGE-M3 on Workers AI), on a question set
+        with known answer pages. Seven variants (COMPARE_VARIANTS): each model with hybrid search (what answers use),
+        hybrid plus the reranker and meaning only, and keywords only as a baseline. It scores the passages an answer
+        would read, so it changes nothing the website uses (a separate embedding field and index).
+
+        Long sets take several calls: each runs for about budget_s seconds and returns {"finished": false, "run": id};
+        call again with that run until finished. The finished report is saved for the admin page."""
         t0 = time.monotonic()
-        embedded = self._alt_backfill(sources)
-        state = self._alt_index()
-        while state not in ("ready", "unavailable") and time.monotonic() - t0 < wait_s:
-            time.sleep(5)
+        if not run:
+            cases = self._bench_cases(which)
+            sources = sorted({x for c in cases for x in c["sources"]})
+            embedded, chars = self._alt_backfill(sources)
             state = self._alt_index()
-        if state not in ("ready", "unavailable"):
-            return {"ready": False, "index": state, "embedded": embedded,
-                    "message": "The test index is still being built. Run the comparison again in a minute."}
-        variants = [(EMBED_MODEL, "main", False), (f"{EMBED_MODEL} + rerank", "main", True),
-                    (ALT_MODEL, "alt", False), (f"{ALT_MODEL} + rerank", "alt", True)]
-        rows, per_q = [], {c["q"]: {} for c in cases}
-        for label, variant, rr in variants:
-            hit = 0; rr_sum = 0.0; lat = []; errors = 0
-            for c in cases:
-                exp = c.get("urls") or [c["source"]]
-                s0 = time.monotonic()
-                try:
-                    hits = self.search(c["q"], 6, c.get("sources") or ["ai"], variant=variant, rerank_hits=rr)
-                except ApiError:
-                    errors += 1; per_q[c["q"]][label] = None; continue
-                lat.append(_ms(s0))
-                rank = next((i + 1 for i, h in enumerate(hits) if any(e in h["url"] for e in exp)), None)
-                hit += rank is not None
-                rr_sum += 1 / rank if rank else 0
-                per_q[c["q"]][label] = rank
-            n = len(cases)
-            rows.append({"variant": label, "hit_rate": round(100 * hit / n) if n else None, "mrr": round(rr_sum / n, 3) if n else None,
-                         "avg_ms": round(sum(lat) / len(lat)) if lat else None, "errors": errors})
-        report = {"ready": True, "embedded": embedded, "questions": len(cases), "variants": rows,
-                  "per_question": [{"q": q, "ranks": r} for q, r in per_q.items()], "at": now()}
+            while state not in ("ready", "unavailable") and time.monotonic() - t0 < wait_s:
+                time.sleep(5)
+                state = self._alt_index()
+            if state not in ("ready", "unavailable"):
+                return {"ready": False, "index": state, "embedded": embedded,
+                        "message": "The test index is still being built. Run the comparison again in a minute."}
+            run = uuid.uuid4().hex[:12]
+            self.meta.replace_one({"_id": "compare_run"}, {"_id": "compare_run", "run": run, "set": which, "cases": cases, "done": 0,
+                                                           "embedded": embedded, "embedded_chars": chars, "results": [], "started": now()},
+                                  upsert=True)
+        st = self.meta.find_one({"_id": "compare_run"}) or {}
+        if st.get("run") != run:
+            raise ApiError("stale run", 409, "That comparison is no longer the current one. Start a new one.")
+        cases, i0 = st["cases"], int(st.get("done") or 0)
+        i, results = i0, []
+        while i < len(cases) and (i == i0 or time.monotonic() - t0 < budget_s):   # at least one question a call
+            results.append(self._bench_one(cases[i]))
+            i += 1
+        moved = self.meta.update_one({"_id": "compare_run", "run": run, "done": i0},
+                                     {"$push": {"results": {"$each": results}}, "$set": {"done": i}})
+        if not moved.modified_count and results:
+            raise ApiError("busy", 409, "Another call is already running this comparison.")
+        if i < len(cases):
+            return {"ready": True, "finished": False, "run": run, "done": i, "total": len(cases)}
+        report = self._bench_report(self.meta.find_one({"_id": "compare_run"}))
         self.meta.replace_one({"_id": "compare"}, {"_id": "compare", **report}, upsert=True)
-        return {**report, "at": _iso(report["at"])}
+        return {**report, "ready": True, "finished": True, "run": run, "at": _iso(report["at"])}
+
+    def _bench_report(self, st: dict) -> dict:
+        res = st.get("results") or []
+        n = len(res)
+        pct = lambda x: round(100 * x / n) if n else None  # noqa: E731
+        q50 = lambda xs: _pctl(xs, 50)  # noqa: E731
+        live = {r["q"] + "|" + r["lang"]: (r["v"].get("main_h") or {}).get("rank") for r in res}
+        rows = []
+        for vid, label, key, mode, rr in COMPARE_VARIANTS:
+            recs = [r["v"].get(vid) for r in res]
+            ok = [x for x in recs if x]
+            ranks = [x["rank"] if x else None for x in recs]   # a failed search counts as a miss
+            emb = [r["emb"].get(key) for r in res if key and r["emb"].get(key) is not None]
+            tot = [(r["emb"].get(key) or 0) + x["db"] + x["rr"] for r, x in zip(res, recs) if x]
+            row = {"id": vid, "variant": label, "model": {"main": EMBED_MODEL, "alt": ALT_MODEL}.get(key, "none"),
+                   "mode": mode, "rerank": rr, "questions": n, "errors": n - len(ok),
+                   "hit1": pct(sum(1 for k in ranks if k and k <= 1)), "hit3": pct(sum(1 for k in ranks if k and k <= 3)),
+                   "hit_rate": pct(sum(1 for k in ranks if k)),
+                   "mrr": round(sum(1 / k for k in ranks if k) / n, 3) if n else None,
+                   "ndcg": round(sum(1 / math.log2(k + 1) for k in ranks if k) / n, 3) if n else None,
+                   "on_topic": round(100 * sum(x["on"] for x in ok) / len(ok)) if ok else None,
+                   "embed_ms": q50(emb), "embed_p95_ms": _pctl(emb, 95), "db_ms": q50([x["db"] for x in ok]),
+                   "rerank_ms": q50([x["rr"] for x in ok]) if rr else 0, "avg_ms": q50(tot), "p95_ms": _pctl(tot, 95)}
+            if vid != "main_h":
+                better = worse = 0
+                for r, x in zip(res, recs):
+                    a, b = live.get(r["q"] + "|" + r["lang"]) or 99, (x or {}).get("rank") or 99
+                    better += b < a
+                    worse += b > a
+                row.update(better=better, worse=worse, p=_sign_test(better, worse))
+            rows.append(row)
+        langs = sorted({r["lang"] for r in res})
+        by_lang = {}
+        if len(langs) > 1:
+            for lg in langs:
+                sub = [r for r in res if r["lang"] == lg]
+                by_lang[lg] = {vid: {"hit_rate": round(100 * sum(1 for r in sub if (r["v"].get(vid) or {}).get("rank")) / len(sub)),
+                                     "mrr": round(sum(1 / r["v"][vid]["rank"] for r in sub if (r["v"].get(vid) or {}).get("rank")) / len(sub), 3)}
+                               for vid, *_ in COMPARE_VARIANTS}
+        return {"set": st.get("set"), "questions": n, "languages": langs, "embedded": st.get("embedded", 0), "variants": rows,
+                "by_language": by_lang, "cost": self._bench_cost(st, res),
+                "per_question": [{"q": r["q"], "lang": r["lang"], "ranks": {vid: (r["v"].get(vid) or {}).get("rank") for vid, *_ in COMPARE_VARIANTS}}
+                                 for r in res], "at": now()}
+
+    def _bench_cost(self, st: dict, res: list[dict]) -> dict:
+        """List prices ($ per million input tokens, about 4 characters a token): embedding the knowledge base once,
+        1,000 searches (query embedding, plus the reranker reading 20 passages), and this run."""
+        kb_chars = sum(len(d.get("title") or "") + 1 + len(d.get("text") or "")
+                       for d in self.chunks.find({"source": {"$in": sorted({x for c in st.get("cases") or [] for x in c["sources"]})}},
+                                                 {"title": 1, "text": 1}))
+        nchunks = max(1, self.chunks.count_documents({"source": {"$in": sorted({x for c in st.get("cases") or [] for x in c["sources"]})}}))
+        q_chars = sum(len(r["q"]) for r in res) / max(1, len(res))
+        price = {EMBED_MODEL: OPENAI_PRICES.get(EMBED_MODEL, (0.0, 0.0))[0], ALT_MODEL: WORKERS_AI_PRICES.get(ALT_MODEL, 0.0)}
+        usd = lambda chars, p: round(chars / 4 * p / 1e6, 6)  # noqa: E731
+        rerank_1k = usd(1000 * 20 * kb_chars / nchunks, WORKERS_AI_PRICES.get(RERANK_MODEL, 0.0))
+        run = (usd(st.get("embedded_chars") or 0, price[ALT_MODEL]) + sum(usd(q_chars * len(res), p) for p in price.values())
+               + usd(2 * len(res) * 20 * kb_chars / nchunks, WORKERS_AI_PRICES.get(RERANK_MODEL, 0.0)))
+        return {"price_per_million_tokens": price, "rerank_price_per_million_tokens": WORKERS_AI_PRICES.get(RERANK_MODEL, 0.0),
+                "knowledge_base_tokens": round(kb_chars / 4), "embed_knowledge_base_usd": {m: usd(kb_chars, p) for m, p in price.items()},
+                "per_1000_searches_usd": {m: usd(1000 * q_chars, p) for m, p in price.items()}, "rerank_per_1000_searches_usd": rerank_1k,
+                "this_run_usd": round(run, 6), "dims": {m: MODEL_DIMS.get(m) for m in price}}
 
     def research(self, question: str, model: str | None = None) -> dict:
         """Admin-only web research: one Gemini answer grounded in Google Search, with its web sources. Needs the Gemini
@@ -2836,7 +2997,7 @@ class Rag:
             "config": {"embedding_model": EMBED_MODEL, "embedding_dims": DIMS, "chunk_tokens": CHUNK_TOKENS,
                        "overlap_tokens": OVERLAP_TOKENS, "vector_index": INDEX_NAME, "text_index": TEXT_INDEX,
                        "rerank": RERANK, "compare_model": ALT_MODEL},
-            "compare": {k: _iso(v) for k, v in (self.meta.find_one({"_id": "compare"}) or {}).items() if k in ("variants", "questions", "at")},
+            "compare": {k: _iso(v) for k, v in (self.meta.find_one({"_id": "compare"}) or {}).items() if k in ("variants", "questions", "at", "set", "cost", "languages", "by_language")},
             "search_indexes": self.ensure_indexes(),
             "eval": {k: _iso(v) for k, v in ev.items() if k in ("total", "passed", "score", "at", "metrics")},
             "questions_30d": self.questions.count_documents({"at": {"$gte": now() - timedelta(days=30)}}),

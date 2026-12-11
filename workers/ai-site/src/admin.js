@@ -365,7 +365,17 @@ ${removed ? `<details style="margin-top:8px"><summary>Pages removed in the last 
     stat('Right page cited', pc(em.citation_accuracy)), stat('Answer correct', pc(em.answer_accuracy)),
     stat('Facts right', pc(em.factual_accuracy), 'no made-up price or figure, right yes or no'), stat('Sentences backed by the page they cite', pc(em.claim_support), `${pc(em.claims_cited)} of sentences cite a page`),
     stat('Made-up answers', pc(em.unsupported_answer_rate), 'to questions the site does not cover'), stat('First words shown', ms(em.first_words_ms), `slowest 5%: ${ms(em.first_words_p95_ms)}`), stat('Full answer written', ms(em.avg_ms), `slowest 5%: ${ms(em.p95_ms)}`)]) : '<p class="muted">Not run yet.</p>'}
-<p style="margin-top:12px"><button type="button" class="btn" id="evalb">Run quality test</button> <span id="emsg" class="muted"></span></p><div id="evout"></div></div>
+<p style="margin-top:12px"><button type="button" class="btn" id="evalb">Run quality test</button> <span id="emsg" class="muted"></span></p><div id="evout"></div>${(() => {
+    const cmp = st.compare || {}; const vs = cmp.variants || [];
+    if (!vs.length) return '';
+    const usd = (v) => (v == null ? '–' : `$${Number(v) < 0.01 ? Number(v).toPrecision(2) : Number(v).toFixed(2)}`);
+    const rows = vs.map((v) => `<tr><td>${esc(v.variant)}</td><td>${pc(v.hit1)}</td><td>${pc(v.hit_rate)}</td><td>${v.mrr == null ? '–' : v.mrr}</td><td>${pc(v.on_topic)}</td><td>${ms(v.avg_ms)}</td><td>${v.better == null ? '–' : `${n(v.better)} better, ${n(v.worse)} worse${v.p != null && v.p < 0.05 ? ' <b>(likely real)</b>' : ''}`}</td></tr>`).join('');
+    const c = cmp.cost || {}; const per = c.per_1000_searches_usd || {}; const kb = c.embed_knowledge_base_usd || {};
+    const costs = Object.keys(per).length ? `<p class="muted" style="font-size:13px;margin-top:8px">Query embeddings per 1,000 searches: ${Object.entries(per).map(([m, v]) => `${esc(m)} ${usd(v)}`).join(' · ')}; the reranker adds ${usd(c.rerank_per_1000_searches_usd)}.${Object.keys(kb).length ? ` Embedding the whole knowledge base once: ${Object.entries(kb).map(([m, v]) => `${esc(m)} ${usd(v)}`).join(' · ')}.` : ''} List prices.</p>` : '';
+    return `<h3 style="font-size:16px;margin-top:18px">Embedding comparison <span class="muted" style="font-size:13px;font-weight:400">${esc(cmp.set || 'golden')} questions · ${n(cmp.questions)} · ${esc(fmt(cmp.at))}</span></h3>
+<p class="muted" style="font-size:13px;margin:4px 0 0">Right page among the six passages an answer reads. "Better/worse" counts questions where the right page ranks higher or lower than with the search answers use now.</p>
+${table(['Variant', 'Top 1', 'Top 6', 'Rank score', 'On-topic passages', 'Speed', 'Against answers now'], rows, '', 7)}${costs}`;
+  })()}</div>
 <div class="card" id="providers" style="margin-top:14px"><h2 class="h" style="font-size:20px">AI providers and controls</h2>
 <p class="muted" style="margin:0 0 8px">Turn a provider off to stop its Knowledge Base answer-generation calls. OpenAI search embeddings are separate. The others answer instead. At least one of Cerebras, Claude and OpenAI must stay on. Changes apply within a few seconds.</p>
 ${prov && prov.providers ? (() => {

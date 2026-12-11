@@ -69,14 +69,45 @@ worlddigital.us is deliberately not indexed.
 - **Cloudflare Workers AI models:** a `RAG_EMBED_MODEL` starting with `@cf/` (for example `@cf/baai/bge-m3`,
   1024 dimensions, multilingual) is run on Workers AI through the site worker: `POST /api/internal/ai`
   (`workers/ai-site/src/ai.js`, token-checked, only allow-listed models). No Cloudflare key is stored in the backend.
-  These models read at most 512 tokens, so chunks default to 450 tokens with them.
+  The English BGE models (`bge-small/base/large-en-v1.5`) read at most 512 tokens, so chunks default to 450 tokens
+  with them. BGE-M3 reads up to 60,000 tokens (Cloudflare's model page), so it keeps the usual 550.
 - **Reranking (optional):** `RAG_RERANK=1` re-sorts the top candidates with `@cf/baai/bge-reranker-base`.
   If the reranker is unavailable, the fused order is kept.
-- **Side-by-side test:** `POST /api/admin/rag/compare` (workflow "Knowledge base embedding comparison") embeds the
-  chunks a second time with `RAG_COMPARE_MODEL` (default `@cf/baai/bge-m3`) into `embedding_alt` / index
-  `rag_vector_alt`, then scores the current model and the test model, each with and without reranking, on the golden
-  questions (hit rate in the top 6, MRR, search time). Nothing the website uses changes. `{"action": "cleanup"}`
-  removes the test data.
+- **Embedding benchmark:** `POST /api/admin/rag/compare` (workflow "Knowledge base embedding comparison") embeds
+  the chunks a second time with `RAG_COMPARE_MODEL` (default `@cf/baai/bge-m3`) into `embedding_alt` / index
+  `rag_vector_alt`. Nothing the website uses changes, and `{"action": "cleanup"}` removes the test data. See
+  "Embedding benchmark" below.
+
+## Embedding benchmark (OpenAI against BGE-M3)
+
+`Rag.compare` measures retrieval only (no answers are written), so it costs embeddings and reranking alone: well
+under a cent for the golden set at list prices.
+
+- **Question sets** (`{"set": ...}`): `golden` (the quality test's questions that name their answer pages),
+  `holdout` (questions kept out of all tuning, see below) and `multilingual` (golden questions with translations,
+  scored per language).
+- **What is scored:** the six passages an answer would read: 12 found, at most 2 per page (`per_page`), first 6.
+  For each question, the rank of the first passage from a right page (any listed page counts).
+- **Seven variants** (`COMPARE_VARIANTS`): each model with hybrid search (meaning plus keywords, what answers use
+  now), hybrid plus the reranker, and meaning only, and keywords only as a baseline without embeddings.
+- **Measures per variant:**
+  - Top 1, top 3 and top 6: share of questions with a right page in the first 1, 3 or 6 passages.
+  - MRR (rank score) and nDCG@6 (rank 1 scores 1, rank 6 scores 0.36).
+  - On-topic passages: share of the six passages that come from a right page.
+  - Speed: median and slowest-5% time per question (query embedding, database search and reranking). Every query is
+    embedded fresh for each model, never from memory, so both models are timed the same way.
+  - Against answers now: questions where the right page ranks higher or lower than with today's search, with an
+    exact sign test (`p`). Below 0.05, the difference is unlikely to be luck. With about 100 questions, a few
+    questions either way is noise.
+- **Cost:** list prices per million input tokens (OpenAI's for `text-embedding-3-small`; Cloudflare's for BGE-M3
+  and the reranker, `WORKERS_AI_PRICES`, read 2026-12-09) applied to estimated tokens (about 4 characters each): the
+  cost to embed the whole knowledge base once, query embeddings per 1,000 searches, the reranker per 1,000 searches,
+  and this run. The admin page shows the amounts; the workflow log shows only the price ratio.
+- **Batches:** a call runs for about 200 seconds (always at least one question) and returns
+  `{"finished": false, "run": ...}`; calling again with `{"run": ...}` continues. Progress is kept in `rag_meta`
+  (`compare_run`) and the finished report in `compare`, which the admin page's "Answer quality" card shows. A call
+  with an old `run` gets 409.
+- **Benchmark searches don't count** as visitor searches in the usage numbers (`search(..., record=False)`).
 
 ## Answer speed
 
@@ -274,7 +305,7 @@ assistant must say it doesn't know. Reported metrics:
 | `OPENAI_MODEL` | `gpt-5.4-mini` | Answer model (falls back through a list if not allowed) |
 | `RAG_EMBED_MODEL` | `text-embedding-3-small` | Embedding model. Changing it re-embeds on the next sync and updates the vector index size |
 | `RAG_EMBED_DIMS` | from the model | Override the vector size |
-| `RAG_CHUNK_TOKENS`, `RAG_CHUNK_OVERLAP_TOKENS` | `550` (`450` for `@cf/` models), `80` | Chunking |
+| `RAG_CHUNK_TOKENS`, `RAG_CHUNK_OVERLAP_TOKENS` | `550` (`450` for the 512-token English BGE models), `80` | Chunking |
 | `RAG_API_DAILY_LIMIT`, `RAG_API_DAILY_TOTAL` | `30`, `1000` | Public answer API limits |
 | `RAG_SEARCH_DAILY_LIMIT`, `RAG_SEARCH_DAILY_TOTAL` | `100`, `5000` | Website search: AI searches per IP / in total per day |
 | `RAG_RERANK` | off (production: `1`) | `1` = rerank results with Workers AI (`bge-reranker-base`) |

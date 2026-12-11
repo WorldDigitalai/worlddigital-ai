@@ -623,7 +623,8 @@ def test_embedding_benchmark_in_batches_and_cleanup(env, monkeypatch, tmp_path):
     d = post({"run": d["run"]})
     assert d["finished"] and d["questions"] == 2 and d["embedded"] > 0 and d["set"] == "golden"
     v = {r["id"]: r for r in d["variants"]}
-    assert list(v) == ["main_h", "main_hr", "main_v", "alt_h", "alt_hr", "alt_v", "text"]
+    assert list(v) == ["main_h", "main_hr", "main_a", "main_v", "alt_h", "alt_hr", "alt_v", "text"]
+    assert v["main_a"]["reranked_pct"] == 100 and "reranked_pct" not in v["main_h"]   # no hybrid index here: never sure
     assert "(answers now)" in v["main_h"]["variant"] and v["alt_h"]["model"] == "@cf/baai/bge-m3"
     for k in ("main_h", "main_v", "alt_h", "alt_v"):
         assert v[k]["hit_rate"] == 100 and v[k]["errors"] == 0 and v[k]["mrr"] > 0 and 0 < v[k]["ndcg"] <= 1, k
@@ -643,6 +644,52 @@ def test_embedding_benchmark_in_batches_and_cleanup(env, monkeypatch, tmp_path):
     assert c.post("/api/admin/rag/compare", headers=H, json={"set": "nope"}).status_code == 400
     assert c.post("/api/admin/rag/compare", headers=H, json={"action": "cleanup"}).json()["removed"] > 0
     assert not db()["rag_chunks"].find_one({"embedding_alt": {"$exists": True}})
+
+
+def test_rerank_only_when_unsure(env, monkeypatch):
+    rg = rag_mod.Rag(main.settings(), db())
+    calls, top = [], {"agree": 1.0}
+
+    def fused(pipeline):   # stands in for Atlas $rankFusion: scores are 0.6 / (60 + rank) + 0.4 / (60 + rank)
+        st = pipeline[0]
+        assert "$rankFusion" in st
+        calls.append({"n": pipeline[1]["$limit"], "fuzzy": "fuzzy" in json.dumps(st)})
+        return [{"url": f"https://worlddigital.ai/p{i}", "title": "t", "text": f"passage {i}", "source": "ai",
+                 "score": top["agree"] / 61 - i * 1e-5} for i in range(pipeline[1]["$limit"])]
+    monkeypatch.setattr(rg.chunks, "aggregate", fused)
+    reranked = []
+    monkeypatch.setattr(rag_mod, "rerank", lambda s, q, texts: reranked.append(len(texts)) or [float(i) for i in range(len(texts))])
+    vec = [0.1] * rag_mod.DIMS
+    look = lambda: rg.search("seo report price", 12, ["ai"], rerank_hits="auto", query_vector=vec, record=False)  # noqa: E731
+    # both halves put the same passage first: one look, no reranker, today's order
+    hits = look()
+    assert calls == [{"n": 12, "fuzzy": False}] and not reranked and hits[0]["url"].endswith("/p0") and hits[0]["method"] == "hybrid"
+    assert rg._local.timing["agree"] == 1.0
+    # they disagree: a wider second look (20), then the reranker
+    calls.clear(); top["agree"] = 0.8
+    hits = look()
+    assert calls == [{"n": 12, "fuzzy": False}, {"n": 20, "fuzzy": False}] and reranked == [20]
+    assert hits[0]["method"] == "hybrid+wide+rerank" and hits[0]["url"].endswith("/p19") and len(hits) == 12
+    # no keyword backs the best passage: the wider look allows typos
+    calls.clear(); reranked.clear(); top["agree"] = 0.6
+    look()
+    assert calls[1] == {"n": 20, "fuzzy": True} and reranked == [20]
+    # plain settings are unchanged: rerank on = always 20 then rerank, off = 12 and never
+    calls.clear(); reranked.clear(); top["agree"] = 1.0
+    rg.search("seo report price", 12, ["ai"], rerank_hits=True, query_vector=vec, record=False)
+    rg.search("seo report price", 12, ["ai"], rerank_hits=False, query_vector=vec, record=False)
+    assert [c["n"] for c in calls] == [20, 12] and reranked == [20]
+
+
+def test_adaptive_curve_from_benchmark_rows():
+    rec = lambda rank, ag=None, rr=0: {"rank": rank, "on": 0.5, "db": 100, "rr": rr, "ag": ag}  # noqa: E731
+    res = [{"q": "a", "lang": "en", "emb": {"main": 200}, "v": {"main_h": rec(3, 0.97), "main_hr": rec(1, None, 600)}},
+           {"q": "b", "lang": "en", "emb": {"main": 200}, "v": {"main_h": rec(None, 0.6), "main_hr": rec(2, None, 600)}},
+           {"q": "c", "lang": "en", "emb": {"main": 200}, "v": {"main_h": rec(1, 1.0), "main_hr": rec(1, None, 600)}}]
+    cur = {r["sure"]: r for r in rag_mod._adaptive_curve(res)}
+    assert cur[0.9] == {"sure": 0.9, "reranked_pct": 33, "hit_rate": 100, "hit1": 33, "mrr": round((1 / 3 + 1 / 2 + 1) / 3, 3), "median_ms": 300}
+    assert cur[0.98]["reranked_pct"] == 67 and cur[0.98]["hit1"] == 67 and cur[1.01]["reranked_pct"] == 100 and cur[1.01]["median_ms"] == 900
+    assert cur[0.8]["reranked_pct"] == 33
 
 
 def test_benchmark_math():

@@ -58,9 +58,14 @@ EMBED_MODEL = os.environ.get("RAG_EMBED_MODEL", "text-embedding-3-small")
 DIMS = int(os.environ.get("RAG_EMBED_DIMS") or MODEL_DIMS.get(EMBED_MODEL, 1536))
 WORKERS_AI_URL = os.environ.get("RAG_WORKERS_AI_URL", "https://worlddigital.ai/api/internal/ai")
 RERANK_MODEL = "@cf/baai/bge-reranker-base"
-RERANK = os.environ.get("RAG_RERANK", "") == "1"   # rerank search results with RERANK_MODEL (Workers AI)
+_rr = lambda v: "auto" if v.strip().lower() == "auto" else v.strip() == "1"  # noqa: E731
+RERANK = _rr(os.environ.get("RAG_RERANK", ""))   # rerank search results with RERANK_MODEL (Workers AI); "auto" = only when unsure
 # Written answers skip the reranker by default: the model reads all top sources anyway, and it saves ~0.6 s
-RERANK_ANSWERS = os.environ.get("RAG_RERANK_ANSWERS", "") == "1"
+RERANK_ANSWERS = _rr(os.environ.get("RAG_RERANK_ANSWERS", ""))
+# "auto": rerank only when the meaning and keyword halves of hybrid search agree less than this on the best passage
+# (1.0 = both put it first; 0.9 = within about the first 7 of both). Below it, 12 candidates become ADAPT_WIDE.
+ADAPT_SURE = float(os.environ.get("RAG_ADAPTIVE_SURE", "0.9") or 0.9)
+ADAPT_WIDE = int(os.environ.get("RAG_ADAPTIVE_WIDE", "20") or 20)
 FIX_MODEL = os.environ.get("RAG_FIX_MODEL", "claude-haiku-5-5")   # admin Fix Grammar button only; visitor answers are not affected
 _SW_CACHE: list = [None]   # (time, settings), shared by every Rag object on this server
 _FAILS: dict = {}           # provider -> failures in a row on this server
@@ -176,6 +181,7 @@ _M, _A = _SHORT.get(EMBED_MODEL, EMBED_MODEL), _SHORT.get(ALT_MODEL, ALT_MODEL)
 COMPARE_VARIANTS = [("main_h", f"{_M} · hybrid" + (" (answers now)" if ANSWER_RETRIEVAL == "hybrid" and not RERANK_ANSWERS else ""),
                      "main", "hybrid", False),
                     ("main_hr", f"{_M} · hybrid + rerank", "main", "hybrid", True),
+                    ("main_a", f"{_M} · hybrid, rerank when unsure", "main", "hybrid", "auto"),
                     ("main_v", f"{_M} · meaning only", "main", "vector", False),
                     ("alt_h", f"{_A} · hybrid", "alt", "hybrid", False),
                     ("alt_hr", f"{_A} · hybrid + rerank", "alt", "hybrid", True),
@@ -459,6 +465,26 @@ def _sign_test(better: int, worse: int) -> float | None:
     if not n:
         return None
     return round(min(1.0, 2 * sum(math.comb(n, i) for i in range(min(better, worse) + 1)) / 2 ** n), 3)
+
+
+def _adaptive_curve(res: list[dict]) -> list[dict]:
+    """What "rerank when unsure" would give at other thresholds, worked out from the benchmark's plain hybrid and
+    hybrid-plus-reranker results (main_h, main_hr) and the agreement of each question's best passage. It leaves out
+    the wider second look, so it guides the choice of RAG_ADAPTIVE_SURE; the main_a row is the measured result."""
+    rows = []
+    pairs = [(r["v"].get("main_h"), r["v"].get("main_hr"), r["emb"].get("main") or 0) for r in res]
+    pairs = [(a, b, e) for a, b, e in pairs if a and b and a.get("ag") is not None]
+    for sure in (0.8, 0.85, 0.9, 0.95, 0.98, 1.01):
+        pick = [(b if a["ag"] < sure else a, a["ag"] < sure, e) for a, b, e in pairs]
+        n = len(pick)
+        if not n:
+            break
+        rows.append({"sure": sure, "reranked_pct": round(100 * sum(1 for _, r, _ in pick if r) / n),
+                     "hit_rate": round(100 * sum(1 for x, _, _ in pick if x["rank"]) / n),
+                     "hit1": round(100 * sum(1 for x, _, _ in pick if x["rank"] == 1) / n),
+                     "mrr": round(sum(1 / x["rank"] for x, _, _ in pick if x["rank"]) / n, 3),
+                     "median_ms": _pctl([e + x["db"] + x["rr"] for x, _, e in pick], 50)})
+    return rows
 
 
 def per_page(hits: list[dict], want: int, most: int = 2) -> list[dict]:
@@ -1533,19 +1559,21 @@ class Rag:
         return f
 
     def search(self, query: str, k: int = 6, sources=None, *, types=None, categories=None, language=None,
-               allow_internal: bool = False, variant: str = "main", rerank_hits: bool | None = None,
+               allow_internal: bool = False, variant: str = "main", rerank_hits: bool | str | None = None,
                fresh: bool = False, query_vector: list[float] | None = None, mode: str = "hybrid",
                record: bool = True) -> list[dict]:
         """Hybrid retrieval. variant "alt" searches the side-by-side embedding (ALT_MODEL, see compare());
-        rerank_hits re-sorts a wider candidate set with the Workers AI reranker (default: RAG_RERANK).
-        mode "vector" skips the keyword half (meaning only); record=False keeps a test out of the search counts."""
+        rerank_hits re-sorts a wider candidate set with the Workers AI reranker (default: RAG_RERANK). "auto" does
+        that only when the meaning and keyword halves don't agree on the best passage (see ADAPT_SURE), looking wider
+        first. mode "vector" skips the keyword half (meaning only); record=False keeps a test out of the search counts."""
         t0 = time.monotonic()
         query = " ".join(str(query or "").split())[:500]
         if not query:
             raise ApiError("empty query", 400, "Type a question first.")
         k = max(1, min(int(k or 6), 12))
         do_rerank = RERANK if rerank_hits is None else rerank_hits
-        want = min(max(k * 2, 12), 20) if do_rerank else k   # candidates for the reranker
+        auto = do_rerank == "auto"
+        want = min(max(k * 2, 12), 20) if do_rerank and not auto else k   # candidates for the reranker
         srcs = self._sources(sources, allow_internal)
         flt = {"source": srcs, **self._filters(types, categories, language)}
         alt = variant == "alt"
@@ -1555,17 +1583,20 @@ class Rag:
         t1 = time.monotonic()
         proj = {"_id": 0, "url": 1, "title": 1, "section": 1, "text": 1, "source": 1, "content_type": 1, "category": 1, "published_at": 1}
         vfilter = {f: {"$in": v} for f, v in flt.items()}
-        vec_stage = {"$vectorSearch": {"index": index, "path": path, "queryVector": q,
-                                       "numCandidates": max(60, want * 12), "limit": max(want * 2, 10), "filter": vfilter}}
-        text_stage = self._text_stage(query, flt)
+        vec = lambda n: {"$vectorSearch": {"index": index, "path": path, "queryVector": q,  # noqa: E731
+                                           "numCandidates": max(60, n * 12), "limit": max(n * 2, 10), "filter": vfilter}}
+        vec_stage = vec(want)
         allowed = lambda h: all(h.get(f) in v for f, v in flt.items())  # noqa: E731  belt and braces on isolation
+
+        def fuse(n: int, text_stage: dict) -> list[dict]:   # meaning + words, fused by rank (weight / (60 + rank) each)
+            return list(self.chunks.aggregate([
+                {"$rankFusion": {"input": {"pipelines": {"vector": [vec(n)], "text": [text_stage, {"$limit": max(n * 2, 10)}]}},
+                                 "combination": {"weights": {"vector": 0.6, "text": 0.4}}, "scoreDetails": False}},
+                {"$limit": n}, {"$project": {**proj, "score": {"$meta": "score"}}}]))
         hits, method = [], ""
         if mode == "hybrid":
-            try:  # meaning + exact words, fused by rank
-                hits = list(self.chunks.aggregate([
-                    {"$rankFusion": {"input": {"pipelines": {"vector": [vec_stage], "text": [text_stage, {"$limit": max(want * 2, 10)}]}},
-                                     "combination": {"weights": {"vector": 0.6, "text": 0.4}}, "scoreDetails": False}},
-                    {"$limit": want}, {"$project": {**proj, "score": {"$meta": "score"}}}]))
+            try:
+                hits = fuse(want, self._text_stage(query, flt))
                 method = "hybrid"
             except Exception as e:  # noqa: BLE001
                 log.info("hybrid search unavailable (%s)", type(e).__name__)
@@ -1587,6 +1618,21 @@ class Rag:
                 scored.append({**d, "score": 0.8 * sum(a * b for a, b in zip(q, v)) / (qn * vn) + 0.2 * kw})
             hits, method = sorted(scored, key=lambda d: d["score"], reverse=True)[:want], "scan"
         hits = [h for h in hits if allowed(h)]
+        if method == "hybrid" and hits:
+            # how far both halves agree on the best passage: 1.0 = first in both lists, 0.6 = first by meaning but
+            # no keyword match, 0.4 = the reverse (the fused score is 0.6 / (60 + rank) + 0.4 / (60 + rank))
+            timing["agree"] = round(float(hits[0].get("score") or 0) * 61, 3)
+        if auto:
+            do_rerank = timing.get("agree", 0.0) < ADAPT_SURE
+            if do_rerank and method == "hybrid":
+                # unsure: look wider before the reranker sorts it out, allowing typos when no keyword backed the best passage
+                try:
+                    wider = [h for h in fuse(min(max(k * 2, 12), ADAPT_WIDE), self._text_stage(query, flt, fuzzy=timing["agree"] < 0.62))
+                             if allowed(h)]
+                    if wider:
+                        hits, method = wider, "hybrid+wide"
+                except Exception as e:  # noqa: BLE001  the first look stands
+                    log.info("wider search unavailable (%s)", type(e).__name__)
         timing["db_ms"] = _ms(t1)
         t2 = time.monotonic()
         if do_rerank and len(hits) > 1:
@@ -2792,13 +2838,15 @@ class Rag:
             match = [any(e in h["url"] for e in exp) for h in hits]
             out[vid] = {"rank": next((i + 1 for i, m in enumerate(match) if m), None),
                         "on": round(sum(match) / len(hits), 3) if hits else 0.0,
-                        "db": int(tm.get("db_ms") or 0), "rr": int(tm.get("rerank_ms") or 0) if rr else 0}
+                        "db": int(tm.get("db_ms") or 0), "rr": int(tm.get("rerank_ms") or 0) if rr else 0,
+                        "ag": tm.get("agree"), "reranked": bool(wide) and "+rerank" in str(wide[0].get("method"))}
         return {"q": q, "lang": c["lang"], "emb": emb, "v": out}
 
     def compare(self, run: str | None = None, which: str = "golden", budget_s: float = 200, wait_s: int = 30) -> dict:
         """Embedding benchmark: the current model (OpenAI) against ALT_MODEL (BGE-M3 on Workers AI), on a question set
-        with known answer pages. Seven variants (COMPARE_VARIANTS): each model with hybrid search (what answers use),
-        hybrid plus the reranker and meaning only, and keywords only as a baseline. It scores the passages an answer
+        with known answer pages. Eight variants (COMPARE_VARIANTS): each model with hybrid search (what answers use),
+        hybrid plus the reranker and meaning only, the current model reranking only when unsure, and keywords only as a
+        baseline. It scores the passages an answer
         would read, so it changes nothing the website uses (a separate embedding field and index).
 
         Long sets take several calls: each runs for about budget_s seconds and returns {"finished": false, "run": id};
@@ -2858,7 +2906,9 @@ class Rag:
                    "ndcg": round(sum(1 / math.log2(k + 1) for k in ranks if k) / n, 3) if n else None,
                    "on_topic": round(100 * sum(x["on"] for x in ok) / len(ok)) if ok else None,
                    "embed_ms": q50(emb), "embed_p95_ms": _pctl(emb, 95), "db_ms": q50([x["db"] for x in ok]),
-                   "rerank_ms": q50([x["rr"] for x in ok]) if rr else 0, "avg_ms": q50(tot), "p95_ms": _pctl(tot, 95)}
+                   "rerank_ms": q50([x["rr"] for x in ok]) if rr else 0, "median_ms": q50(tot), "p95_ms": _pctl(tot, 95)}
+            if rr == "auto":
+                row["reranked_pct"] = round(100 * sum(1 for x in ok if x.get("reranked")) / len(ok)) if ok else None
             if vid != "main_h":
                 better = worse = 0
                 for r, x in zip(res, recs):
@@ -2876,7 +2926,7 @@ class Rag:
                                      "mrr": round(sum(1 / r["v"][vid]["rank"] for r in sub if (r["v"].get(vid) or {}).get("rank")) / len(sub), 3)}
                                for vid, *_ in COMPARE_VARIANTS}
         return {"set": st.get("set"), "questions": n, "languages": langs, "embedded": st.get("embedded", 0), "variants": rows,
-                "by_language": by_lang, "cost": self._bench_cost(st, res),
+                "by_language": by_lang, "cost": self._bench_cost(st, res), "adaptive": _adaptive_curve(res),
                 "per_question": [{"q": r["q"], "lang": r["lang"], "ranks": {vid: (r["v"].get(vid) or {}).get("rank") for vid, *_ in COMPARE_VARIANTS}}
                                  for r in res], "at": now()}
 

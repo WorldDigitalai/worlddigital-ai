@@ -1,6 +1,6 @@
 name: Knowledge base embedding comparison
 # Embedding benchmark (backend Rag.compare): the current embedding model (OpenAI) against BGE-M3 on Cloudflare
-# Workers AI, in seven variants (hybrid search as answers use it, hybrid + reranker, meaning only, keywords only),
+# Workers AI, in eight variants (hybrid search as answers use it, hybrid + reranker, rerank when unsure, meaning only, keywords only),
 # scored on the six passages an answer would read. Uses a separate embedding field and index: the website and chat
 # keep using the current model. Embedding and reranking only, no answers are written: it costs well under a cent.
 # Logs show quality and speed, and cost only as a ratio; the admin API has the full report.
@@ -54,7 +54,9 @@ jobs:
           rows = d["variants"]
           def line(v):
               s = (f"{v['variant']}: top-1 {v['hit1']}%, top-3 {v['hit3']}%, top-6 {v['hit_rate']}%, MRR {v['mrr']}, nDCG {v['ndcg']}, "
-                   f"on-topic {v['on_topic']}%, {v['avg_ms']} ms (p95 {v['p95_ms']})")
+                   f"on-topic {v['on_topic']}%, {v['median_ms']} ms (p95 {v['p95_ms']})")
+              if v.get("reranked_pct") is not None:
+                  s += f", reranked {v['reranked_pct']}% of questions"
               if "better" in v:
                   s += f"; vs answers now: {v['better']} better, {v['worse']} worse" + (f", p={v['p']}" if v["p"] is not None else "")
               return s + (f", {v['errors']} errors" if v["errors"] else "")
@@ -63,6 +65,10 @@ jobs:
           (m, pm), (a, pa) = list(c.items())[:2]
           if pm:
               print(f"Price per token: {a} is {pa / pm:.2f}x {m} (list prices). Vector sizes: {d['cost']['dims']}")
+          if d.get("adaptive"):
+              print("Rerank when unsure, worked out at other thresholds (RAG_ADAPTIVE_SURE; 1.01 = always):")
+              for a in d["adaptive"]:
+                  print(f"  below {a['sure']}: reranks {a['reranked_pct']}%, top-1 {a['hit1']}%, top-6 {a['hit_rate']}%, MRR {a['mrr']}, {a['median_ms']} ms")
           for lang, per in (d.get("by_language") or {}).items():
               print(f"{lang}: " + " | ".join(f"{v['variant']}: top-6 {per[v['id']]['hit_rate']}%, MRR {per[v['id']]['mrr']}" for v in rows))
           print("Rank of the first right page per question (- = not in the 6 passages):")

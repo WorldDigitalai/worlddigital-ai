@@ -72,11 +72,32 @@ worlddigital.us is deliberately not indexed.
   The English BGE models (`bge-small/base/large-en-v1.5`) read at most 512 tokens, so chunks default to 450 tokens
   with them. BGE-M3 reads up to 60,000 tokens (Cloudflare's model page), so it keeps the usual 550.
 - **Reranking (optional):** `RAG_RERANK=1` re-sorts the top candidates with `@cf/baai/bge-reranker-base`.
-  If the reranker is unavailable, the fused order is kept.
+  If the reranker is unavailable, the fused order is kept. `auto` reranks only when unsure (see Adaptive reranking).
 - **Embedding benchmark:** `POST /api/admin/rag/compare` (workflow "Knowledge base embedding comparison") embeds
   the chunks a second time with `RAG_COMPARE_MODEL` (default `@cf/baai/bge-m3`) into `embedding_alt` / index
   `rag_vector_alt`. Nothing the website uses changes, and `{"action": "cleanup"}` removes the test data. See
   "Embedding benchmark" below.
+
+## Adaptive reranking (off until measured)
+
+`RAG_RERANK=auto` (site search) or `RAG_RERANK_ANSWERS=auto` (written answers) runs the reranker only when hybrid
+search is unsure, so most questions skip its ~0.6 s.
+
+- **The signal costs nothing extra.** Atlas `$rankFusion` scores each passage `0.6 / (60 + rank)` by meaning plus
+  `0.4 / (60 + rank)` by keywords (ranks from 1; a list that didn't find the passage adds nothing). This was
+  checked on the live index with `scoreDetails`. So the best passage's score × 61 shows how far both halves agree:
+  1.0 when both put it first, about 0.97 within the first 3 of both, 0.9 within about the first 7, 0.6 when only
+  meaning found it and 0.4 when only keywords did.
+- **Sure** (agreement ≥ `RAG_ADAPTIVE_SURE`, default 0.9): the first search's order stands, the same as with the
+  reranker off.
+- **Unsure:** a wider second search (`RAG_ADAPTIVE_WIDE`, default 20 candidates, as the reranker gets when always
+  on) is reranked. Below 0.62 no keyword backed the best passage (often typos), so this search allows one typo per
+  word.
+- **Measured first:** the embedding benchmark has the variant "hybrid, rerank when unsure" (with the share of
+  questions it reranked). It also works out the result at other thresholds from the plain and always-reranked runs
+  (`adaptive` in the report, printed by the workflow), to choose `RAG_ADAPTIVE_SURE` before switching it on. The
+  reranker (`bge-reranker-base`) is trained on English and Chinese, so check the multilingual set before using
+  `auto` for answers in other languages.
 
 ## Embedding benchmark (OpenAI against BGE-M3)
 
@@ -88,8 +109,9 @@ under a cent for the golden set at list prices.
   scored per language).
 - **What is scored:** the six passages an answer would read: 12 found, at most 2 per page (`per_page`), first 6.
   For each question, the rank of the first passage from a right page (any listed page counts).
-- **Seven variants** (`COMPARE_VARIANTS`): each model with hybrid search (meaning plus keywords, what answers use
-  now), hybrid plus the reranker, and meaning only, and keywords only as a baseline without embeddings.
+- **Eight variants** (`COMPARE_VARIANTS`): each model with hybrid search (meaning plus keywords, what answers use
+  now), hybrid plus the reranker, and meaning only; the current model with "rerank when unsure"; and keywords only
+  as a baseline without embeddings.
 - **Measures per variant:**
   - Top 1, top 3 and top 6: share of questions with a right page in the first 1, 3 or 6 passages.
   - MRR (rank score) and nDCG@6 (rank 1 scores 1, rank 6 scores 0.36).
@@ -308,7 +330,9 @@ assistant must say it doesn't know. Reported metrics:
 | `RAG_CHUNK_TOKENS`, `RAG_CHUNK_OVERLAP_TOKENS` | `550` (`450` for the 512-token English BGE models), `80` | Chunking |
 | `RAG_API_DAILY_LIMIT`, `RAG_API_DAILY_TOTAL` | `30`, `1000` | Public answer API limits |
 | `RAG_SEARCH_DAILY_LIMIT`, `RAG_SEARCH_DAILY_TOTAL` | `100`, `5000` | Website search: AI searches per IP / in total per day |
-| `RAG_RERANK` | off (production: `1`) | `1` = rerank results with Workers AI (`bge-reranker-base`) |
+| `RAG_RERANK` | off (production: `1`) | `1` = rerank site search results with Workers AI (`bge-reranker-base`); `auto` = only when unsure |
+| `RAG_RERANK_ANSWERS` | off | The same for the passages written answers read |
+| `RAG_ADAPTIVE_SURE`, `RAG_ADAPTIVE_WIDE` | `0.9`, `20` | `auto` reranking: agreement below which it reranks; candidates it reranks |
 | `RAG_COMPARE_MODEL` | `@cf/baai/bge-m3` | Model for the side-by-side test |
 | `GEMINI_API_KEY`, `GEMINI_BUDGET_USD`, `GEMINI_PRICE_IN` / `_OUT` | –, `0`, `1.50` / `7.50` | Gemini trials (see Google Gemini below) and web research |
 | `RAG_RESEARCH_MODEL`, `RAG_RESEARCH_DAILY` | `gemini-3.8-flash`, `25` | Web research: default model, questions a day (all admins together) |

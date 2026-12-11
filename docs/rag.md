@@ -278,6 +278,7 @@ assistant must say it doesn't know. Reported metrics:
 | `RAG_SEARCH_DAILY_LIMIT`, `RAG_SEARCH_DAILY_TOTAL` | `100`, `5000` | Website search: AI searches per IP / in total per day |
 | `RAG_RERANK` | off (production: `1`) | `1` = rerank results with Workers AI (`bge-reranker-base`) |
 | `RAG_COMPARE_MODEL` | `@cf/baai/bge-m3` | Model for the side-by-side test |
+| `GEMINI_API_KEY`, `GEMINI_BUDGET_USD`, `GEMINI_PRICE_IN` / `_OUT` | –, `0`, `1.50` / `7.50` | Gemini trials (see Google Gemini below) and web research |
 | `RAG_WORKERS_AI_URL` | `https://worlddigital.ai/api/internal/ai` | Site worker's Workers AI endpoint |
 | `CHAT_DAILY_LIMIT` | `40` | Website chat limit per IP |
 | `TOOLS_API_TOKEN` | – | Worker ↔ backend and workflow ↔ backend auth |
@@ -400,6 +401,32 @@ busy the provider was. Pinned to Makora and quiet: about 0.6 s to the first word
 (0.3 s / 0.7 s with keyword-only search). Busy: 1.6 to 2.6 s to the first words, and for about 10 minutes Makora refused
 up to a third of the requests. Keyword-only search missed 15 or 16 of the 138 questions in every round, so the site's
 normal search (about 0.25 s) is worth keeping.
+
+## Google Gemini (trial only, off by default)
+
+`gemini:<model id>` calls Gemini through Google's OpenAI-compatible endpoint
+(`https://generativelanguage.googleapis.com/v1beta/openai`), with the same fast-provider code as Groq, Cerebras and
+Hugging Face (`services.fast_stream`). The quality test offers `gemini:gemini-3.5-flash-lite`,
+`gemini:gemini-3.1-flash-lite` and `gemini:gemini-3.8-flash`. Like Groq and Hugging Face, it is never used for live
+visitor answers.
+
+- **Turning it on:** add a `GEMINI_API_KEY` repository secret (a Google AI Studio key), switch "Google Gemini" on in
+  the admin page and give it a cap there (the cap starts at $0, which means never used; `GEMINI_BUDGET_USD` sets a
+  default). Then run "Knowledge base sync" with `answer_model` set to one of the models above. "Check AI provider
+  keys" checks the key.
+- **Thinking:** Gemini 3 and 4 models can't switch reasoning off. Answers ask for the least (`reasoning_effort`
+  "minimal", or "low" for Gemini 4) with 1,024 tokens of room for it, and keep Google's default temperature, which
+  Google advises for Gemini 3. A model that refuses the setting is asked again without it. Thinking tokens are billed
+  as output and counted as output.
+- **Pace:** two questions at a time, as for Groq and Cerebras, because free-tier keys allow few requests a minute.
+- **Prices** ($ per million tokens, in / out, output includes thinking), from Google's price page read 2026-12-11:
+  - 3.8 Flash: 0.75 / 3.75 until 31 December 2026, then 1.50 / 7.50. The later price is used.
+  - 3.5 Flash-Lite: 0.30 / 2.50. 3.1 Flash-Lite: 0.25 / 1.50. These two came from a cut-off copy of the page, so
+    check them in Google AI Studio before relying on the spend total.
+  - Any other Gemini model is counted at the dearest price above (`GEMINI_PRICE_IN` / `GEMINI_PRICE_OUT`), so spend
+    is never undercounted.
+- **Cost of one full test** (about 160 answers at roughly 2,200 tokens in and 300 out): about $0.20 on 3.5
+  Flash-Lite and about $0.90 on 3.8 Flash.
 
 ## Cerebras spending cap
 

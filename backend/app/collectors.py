@@ -264,7 +264,8 @@ def ai_usage(s: Settings, db) -> dict:
             if p is None:
                 continue
             tin, tout, calls = int(v.get("in") or 0), int(v.get("out") or 0), int(v.get("calls") or 0)
-            pin, pout = (R.CLAUDE_PRICES if p == "claude" else R.FAST_PRICES.get(p) or R.OPENAI_PRICES.get(model, R.OPENAI_PRICE_DEFAULT))
+            pin, pout = (R.CLAUDE_PRICES if p == "claude" else R.fast_price(model) if p in R.FAST_PRICES
+                         else R.OPENAI_PRICES.get(model, R.OPENAI_PRICE_DEFAULT))
             m = out.setdefault(day, {})
             for k, x in ((f"{p}_calls", calls), (f"{p}_tokens_in", tin), (f"{p}_tokens_out", tout), (f"{p}_est_cost_usd", (tin * pin + tout * pout) / 1e6)):
                 m[k] = round(m.get(k, 0) + x, 4)
@@ -290,6 +291,7 @@ REGISTRY = [
     {"id": "cerebras", "name": "Cerebras", "group": "AI providers", "fn": ai_usage, "shared": "ai", "metrics": AI_METRICS("cerebras"), "needs": []},
     {"id": "groq", "name": "Groq", "group": "AI providers", "fn": ai_usage, "shared": "ai", "metrics": AI_METRICS("groq"), "needs": []},
     {"id": "huggingface", "name": "Hugging Face (router)", "group": "AI providers", "fn": ai_usage, "shared": "ai", "metrics": AI_METRICS("huggingface"), "needs": []},
+    {"id": "gemini", "name": "Google Gemini", "group": "AI providers", "fn": ai_usage, "shared": "ai", "metrics": AI_METRICS("gemini"), "needs": []},
     {"id": "openai_billing", "name": "OpenAI billing (provider-reported)", "group": "AI providers", "fn": openai_billing, "metrics": [("billed_usd", "Billed", "usd", "sum")], "needs": ["OPENAI_ADMIN_KEY"]},
     {"id": "anthropic_billing", "name": "Anthropic billing (provider-reported)", "group": "AI providers", "fn": anthropic_billing, "metrics": [("billed_usd", "Billed", "usd", "sum")], "needs": ["ANTHROPIC_ADMIN_KEY"]},
     {"id": "stripe", "hidden": True, "name": "Stripe", "group": "Revenue", "fn": stripe, "metrics": [("revenue_usd", "Revenue", "usd", "sum"), ("payments", "Payments", "n", "sum"), ("refunded_usd", "Refunded", "usd", "sum"), ("balance_available_usd", "Available balance", "usd", "latest")], "needs": ["STRIPE_SECRET_KEY"]},

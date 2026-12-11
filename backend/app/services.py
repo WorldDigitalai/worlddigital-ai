@@ -126,15 +126,21 @@ FAST_PROVIDERS = {"groq": ("https://api.groq.com/openai/v1", "groq_api_key"), "c
                   # Hugging Face's own router (not a single inference back end): it picks a serving provider for
                   # whichever model id is given, or a specific one if the id ends ":<provider>" (e.g. ":featherless-ai").
                   # Off by default (see rag.py SWITCH_DEFAULTS) until HF_API_KEY is set and the admin page turns it on.
-                  "huggingface": ("https://router.huggingface.co/v1", "huggingface_api_key")}
+                  "huggingface": ("https://router.huggingface.co/v1", "huggingface_api_key"),
+                  # Google Gemini through its OpenAI-compatible endpoint (Google AI Studio key, GEMINI_API_KEY). Off by
+                  # default like the two above: trials only until the admin page turns the "gemini" switch on.
+                  "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini_api_key")}
+GEMINI_THINK_ROOM = 1024   # Gemini counts its (short, "minimal") thinking against the token limit: room for it
 
 
 def fast_stream(s: Settings, *, system: str, user: str, model: str, max_tokens: int = 500, key: str | None = None,
                 timeout=60, feature: str | None = None, retries: int = 0, on_usage=None):
     """Yields answer text from a fast-inference provider with an OpenAI-style API. `model` is "groq:<model id>",
-    "cerebras:<model id>" or "huggingface:<model id>" (the model id may itself end ":<provider>" for HF's router).
-    Reasoning is kept as low as the model allows and never shown: gpt-oss models cannot switch it off (effort "low",
-    with room for it in the token limit); qwen models run with reasoning off."""
+    "cerebras:<model id>", "huggingface:<model id>" (the model id may itself end ":<provider>" for HF's router) or
+    "gemini:<model id>". Reasoning is kept as low as the model allows and never shown: gpt-oss models cannot switch it
+    off (effort "low", with room for it in the token limit); qwen models run with reasoning off; Gemini 3 and 4 always
+    think a little ("minimal", or "low" for Gemini 4, with room for it) and keep Google's default temperature, as
+    Google advises for Gemini 3. A model that refuses the reasoning setting is asked again without it."""
     feature = feature or _caller()
     provider, _, mid = model.partition(":")
     if provider not in FAST_PROVIDERS or not mid:
@@ -144,13 +150,18 @@ def fast_stream(s: Settings, *, system: str, user: str, model: str, max_tokens: 
     if not key:
         raise ApiError(f"{provider} key missing", 503, "That model is not set up yet.")
     oss = "gpt-oss" in mid
-    body = {"model": mid, "stream": True, "temperature": 0, "max_completion_tokens": max_tokens + (500 if oss else 0),
-            "reasoning_effort": "low" if oss else "none",
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+    msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    if provider == "gemini":
+        effort = "low" if mid.startswith("gemini-4") else "none" if mid.startswith("gemini-2") else "minimal"
+        body = {"model": mid, "stream": True, "stream_options": {"include_usage": True}, "max_tokens": max_tokens + GEMINI_THINK_ROOM,
+                "reasoning_effort": effort, "messages": msgs}
+    else:
+        body = {"model": mid, "stream": True, "temperature": 0, "max_completion_tokens": max_tokens + (500 if oss else 0),
+                "reasoning_effort": "low" if oss else "none", "messages": msgs}
     if oss and provider == "groq":
         body["include_reasoning"] = False
     usage = {}
-    for attempt in range(retries + 1):
+    for attempt in range(retries + 2):   # one extra try for a model that refuses the reasoning setting
         with http.stream("POST", base + "/chat/completions", headers={"Authorization": f"Bearer {key}"}, json=body, timeout=timeout) as r:
             if r.status_code == 429 and attempt < retries:   # over the per-minute allowance: wait as told (a few seconds) and try again
                 r.read()
@@ -160,11 +171,19 @@ def fast_stream(s: Settings, *, system: str, user: str, model: str, max_tokens: 
                     wait = 2.0
                 time.sleep(min(max(wait, 0.5), 12))
                 continue
+            if r.status_code == 400 and "reasoning_effort" in body:
+                r.read()
+                if "reasoning" in r.text.lower():
+                    print(f"{provider} {mid}: reasoning_effort refused, asking again without it: {r.text[:200]}", flush=True)
+                    body.pop("reasoning_effort")
+                    continue
             if r.status_code >= 400:
                 r.read()
                 raise ApiError(f"{provider} {r.status_code}: {r.text[:200]}", 502, "The answer model is busy. Please try again.")
             yield from _fast_lines(r, usage)
         break
+    else:
+        raise ApiError(f"{provider} gave no answer", 502, "The answer model is busy. Please try again.")
     if on_usage:   # spend tracking (a missing usage report is estimated from the text, never counted as free)
         try:
             on_usage(model, usage or {"prompt_tokens": (len(system) + len(user)) // 3, "completion_tokens": max_tokens})
@@ -183,7 +202,9 @@ def _fast_lines(r, usage: dict):
             continue
         u = ev.get("usage") or (ev.get("x_groq") or {}).get("usage")
         if u:
-            usage.update(prompt_tokens=u.get("prompt_tokens", 0), completion_tokens=u.get("completion_tokens", 0))
+            t_in, t_out = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+            # thinking tokens are billed as output: count them even where a provider leaves them out of completion_tokens
+            usage.update(prompt_tokens=t_in, completion_tokens=max(t_out, int(u.get("total_tokens") or 0) - t_in))
         for ch in ev.get("choices") or []:
             piece = (ch.get("delta") or {}).get("content")
             if piece:

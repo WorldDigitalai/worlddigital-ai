@@ -28,6 +28,7 @@ class Settings:
     groq_api_key: str = field(default_factory=lambda: _env("GROQ_API_KEY"))            # optional: fast answer models
     cerebras_api_key: str = field(default_factory=lambda: _env("CEREBRAS_API_KEY"))
     huggingface_api_key: str = field(default_factory=lambda: _env("HF_API_KEY"))       # optional: trial models via HF's router (off by default; see docs/rag.md)
+    gemini_api_key: str = field(default_factory=lambda: _env("GEMINI_API_KEY"))        # optional: Gemini trial models and web research (off by default; see docs/rag.md)
     anthropic_workspace_id: str = field(default_factory=lambda: _env("ANTHROPIC_WORKSPACE_ID"))
     openai_model: str = field(default_factory=lambda: _env("OPENAI_MODEL", "gpt-5.4-mini"))
     openai_base: str = field(default_factory=lambda: _env("OPENAI_BASE", "https://api.openai.com"))

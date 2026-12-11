@@ -1056,6 +1056,60 @@ def test_huggingface_provider_is_off_and_uncapped_until_the_owner_turns_it_on(en
         assert pinned in main.EVAL_MODELS and rag_mod.Rag.provider_of(pinned) == "huggingface"
 
 
+def test_gemini_requests_thinking_room_usage_and_refused_effort(monkeypatch):
+    from app import services
+    from app.config import Settings
+    sent = []
+
+    class R:
+        def __init__(self, code, text=""):
+            self.status_code, self.text = code, text
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b""
+        def iter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"COVERED: yes\\nHi"}}]}'
+            # thinking tokens counted in total_tokens but not in completion_tokens: still billed as output
+            yield 'data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":180}}'
+            yield "data: [DONE]"
+
+    replies = [R(200)]
+    monkeypatch.setattr(services.http, "stream", lambda m, u, headers, json, timeout: sent.append((u, dict(json))) or replies.pop(0))
+    got = {}
+    monkeypatch.setattr(services, "record_usage", lambda f, m, u, **k: got.update(u))
+    s = Settings()
+    out = "".join(services.fast_stream(s, system="s", user="q", model="gemini:gemini-3.5-flash-lite", key="g", max_tokens=450, feature="t"))
+    u, b = sent[-1]
+    assert out == "COVERED: yes\nHi" and u == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    assert b["model"] == "gemini-3.5-flash-lite" and b["reasoning_effort"] == "minimal" and b["max_tokens"] == 450 + services.GEMINI_THINK_ROOM
+    assert b["stream_options"] == {"include_usage": True} and "temperature" not in b and "max_completion_tokens" not in b
+    assert got == {"prompt_tokens": 100, "completion_tokens": 80}
+    # Gemini 4 thinks at "low"; a model that refuses the setting is asked again without it
+    replies[:] = [R(400, '{"error":{"message":"reasoning_effort value not supported"}}'), R(200)]
+    assert "Hi" in "".join(services.fast_stream(s, system="s", user="q", model="gemini:gemini-4-hydrogen", key="g", feature="t"))
+    assert sent[-2][1]["reasoning_effort"] == "low" and "reasoning_effort" not in sent[-1][1]
+
+
+def test_gemini_is_off_capped_at_zero_and_priced_per_model(env):
+    c, _ = env
+    c.post("/api/admin/rag/index", headers=H, json={})
+    assert rag_mod.Rag.provider_of("gemini:gemini-3.5-flash-lite") == "gemini"
+    rg = rag_mod.Rag(main.settings(), db())
+    state = rg.provider_state()
+    row = next(p for p in state["providers"] if p["id"] == "gemini")
+    assert row["on"] is False and row["cap"] == 0 and state["caps"]["gemini"] == 0
+    for m in ("gemini:gemini-3.5-flash-lite", "gemini:gemini-3.1-flash-lite", "gemini:gemini-3.8-flash"):
+        assert m in main.EVAL_MODELS
+    # switched off: a trial of it is refused, not sent
+    with pytest.raises(rag_mod.ApiError):
+        rg.answer("keyword research 9.99", model="gemini:gemini-3.5-flash-lite")
+    # spend is priced per model; an unlisted Gemini model at the dearest allowed price
+    assert rag_mod.fast_price("gemini:gemini-3.5-flash-lite") == (0.30, 2.50) and rag_mod.fast_price("gemini:gemini-3_1-flash-lite") == (0.25, 1.50)
+    assert rag_mod.fast_price("gemini:gemini-9-new") == rag_mod.FAST_PRICES["gemini"]
+    rg._fast_spend("gemini:gemini-3.5-flash-lite", {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000})
+    assert rg.fast_spend("gemini")["spent_usd"] == 2.8
+
+
 def test_live_answer_chain_fast_then_claude_then_openai(env, monkeypatch):
     c, w = env
     c.post("/api/admin/rag/index", headers=H, json={})

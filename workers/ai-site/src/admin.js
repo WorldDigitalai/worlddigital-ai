@@ -369,8 +369,8 @@ ${removed ? `<details style="margin-top:8px"><summary>Pages removed in the last 
 <div class="card" id="providers" style="margin-top:14px"><h2 class="h" style="font-size:20px">AI providers and controls</h2>
 <p class="muted" style="margin:0 0 8px">Turn a provider off to stop its Knowledge Base answer-generation calls. OpenAI search embeddings are separate. The others answer instead. At least one of Cerebras, Claude and OpenAI must stay on. Changes apply within a few seconds.</p>
 ${prov && prov.providers ? (() => {
-    const NAME = { cerebras: 'Cerebras', claude: 'Claude', openai: 'OpenAI', groq: 'Groq', bulk: 'Bulk preparation', live: 'Live AI answers', archive: 'Archiving' };
-    const DESC = { cerebras: 'main fast answer model', claude: 'backup answers and Fix Grammar', openai: 'backup answers and bulk preparation. Search still uses OpenAI embeddings.', groq: 'not in the live chain: switch it on only to try it in a test',
+    const NAME = { cerebras: 'Cerebras', claude: 'Claude', openai: 'OpenAI', groq: 'Groq', huggingface: 'Hugging Face', gemini: 'Google Gemini', bulk: 'Bulk preparation', live: 'Live AI answers', archive: 'Archiving' };
+    const DESC = { cerebras: 'main fast answer model', claude: 'backup answers and Fix Grammar', openai: 'backup answers and bulk preparation. Search still uses OpenAI embeddings.', groq: 'not in the live chain: switch it on only to try it in a test', huggingface: 'not in the live chain: switch it on only to try it in a test', gemini: 'not in the live chain: switch it on (and set a cap) only to try it in a test',
       bulk: 'the nightly job that writes ready answers in advance. OFF = no automatic spending on preparation.', live: 'OFF = visitors get only ready and approved answers; a new question gets a "paused" message. Admin tests still work.',
       archive: 'ON keeps the best 3,000 ready answers in search and archives the rest. OFF stops archiving and brings every archived answer back into search.' };
     const money = (v) => '$' + Number(v || 0).toFixed(2);
@@ -382,9 +382,9 @@ ${prov && prov.providers ? (() => {
     const caps = prov.caps || {};
     const ord = (prov.order || []).map((id, i, a) => `<div data-ord-row="${esc(id)}" style="display:flex;align-items:center;gap:8px;padding:4px 0"><b style="width:22px">${i + 1}.</b><span style="width:100px">${esc(NAME[id] || id)}</span><button type="button" class="ordb" data-ord="${esc(id)}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button type="button" class="ordb" data-ord="${esc(id)}" data-dir="1" ${i === a.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button></div>`).join('');
     const cap = (id, label, hint) => (caps[id] == null ? '' : `<label style="display:flex;align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap"><span style="width:170px">${label}</span><input type="number" min="0" max="1000" step="0.5" data-cap="${id}" data-orig="${Number(caps[id])}" value="${Number(caps[id])}" style="width:90px"><span class="muted" style="font-size:13px">${hint}</span></label>`);
-    return ['cerebras', 'claude', 'openai', 'groq'].map((id) => by[id] && row(by[id])).join('') +
+    return ['cerebras', 'claude', 'openai', 'groq', 'huggingface', 'gemini'].map((id) => by[id] && row(by[id])).join('') +
       `<h3 class="h" style="font-size:16px;margin-top:16px">Which provider answers first</h3><p class="muted" style="margin:0 0 4px;font-size:13px">Falls through the list when one fails, is off or has used its cap.</p><div id="ordl">${ord}</div>
-<h3 class="h" style="font-size:16px;margin-top:16px">Spending caps (US dollars)</h3>${cap('cerebras', 'Cerebras, in total', 'stops when spent')}${cap('openai', 'OpenAI, per day', 'resets each UTC day')}${cap('claude', 'Claude, in total', '0 = no limit')}${cap('groq', 'Groq, in total', 'trials only')}<p style="margin:6px 0 0"><button type="button" class="btn" id="capsave">Save changed caps</button> <span class="muted" style="font-size:13px">only the boxes you edit are saved</span></p>
+<h3 class="h" style="font-size:16px;margin-top:16px">Spending caps (US dollars)</h3>${cap('cerebras', 'Cerebras, in total', 'stops when spent')}${cap('openai', 'OpenAI, per day', 'resets each UTC day')}${cap('claude', 'Claude, in total', '0 = no limit')}${cap('groq', 'Groq, in total', 'trials only')}${cap('huggingface', 'Hugging Face, in total', 'trials only')}${cap('gemini', 'Gemini, in total', 'trials only')}<p style="margin:6px 0 0"><button type="button" class="btn" id="capsave">Save changed caps</button> <span class="muted" style="font-size:13px">only the boxes you edit are saved</span></p>
 <h3 class="h" style="font-size:16px;margin-top:16px">Automatic work and answers</h3>` + ['bulk', 'live', 'archive'].map((id) => by[id] && row(by[id])).join('');
   })() : '<p class="muted">Could not load the switches.</p>'}
 <p id="provmsg" class="muted" style="margin:8px 0 0"></p></div>
@@ -759,7 +759,7 @@ export async function handleAdmin(req, env, url, store, ctx, { pingNow, prod }) 
         batch: Math.max(1, Math.min(Number(b.batch) || 15, 40)), trigger: 'admin' }, 280000),
       eval: () => backend(env, 'POST', '/api/admin/rag/eval', {}, 280000),
       providers: () => backend(env, 'POST', '/api/admin/rag/providers', { action: ['caps', 'order'].includes(b.action) ? b.action : 'switch', provider: String(b.provider || '').slice(0, 20), on: b.on === true,
-        caps: b.caps && typeof b.caps === 'object' ? Object.fromEntries(['cerebras', 'openai', 'groq', 'claude'].filter((k) => k in b.caps).map((k) => [k, Number(b.caps[k])])) : {},
+        caps: b.caps && typeof b.caps === 'object' ? Object.fromEntries(['cerebras', 'openai', 'groq', 'huggingface', 'gemini', 'claude'].filter((k) => k in b.caps).map((k) => [k, Number(b.caps[k])])) : {},
         order: Array.isArray(b.order) ? b.order.slice(0, 3).map((x) => String(x).slice(0, 20)) : [] }, 20000),
       ask: () => backend(env, 'POST', '/api/admin/rag/ask', { q: String(b.q || '').slice(0, 500),
         sources: (Array.isArray(b.sources) ? b.sources : ['ai']).filter((x) => SCOPES.includes(x)), types: Array.isArray(b.types) ? b.types.slice(0, 3) : null }, 90000),

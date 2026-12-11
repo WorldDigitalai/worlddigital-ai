@@ -66,8 +66,10 @@ _SW_CACHE: list = [None]   # (time, settings), shared by every Rag object on thi
 _FAILS: dict = {}           # provider -> failures in a row on this server
 TRIP_AFTER, TRIP_S = 3, 600
 AI_PROVIDERS = ("cerebras", "claude", "openai")   # answer writers: at least one must stay on
-SWITCHABLE = AI_PROVIDERS + ("groq", "huggingface", "bulk", "live", "archive")   # admin on/off switches: groq and huggingface = trials only, bulk = nightly answer preparation, live = AI answers for visitors, archive = move extra ready answers out of search
-SWITCH_DEFAULTS = {"cerebras": True, "claude": True, "openai": True, "groq": False, "huggingface": False, "bulk": True, "live": True, "archive": True}
+SWITCHABLE = AI_PROVIDERS + ("groq", "huggingface", "gemini", "bulk", "live", "archive")   # admin on/off switches: groq, huggingface and gemini = trials only, bulk = nightly answer preparation, live = AI answers for visitors, archive = move extra ready answers out of search
+SWITCH_DEFAULTS = {"cerebras": True, "claude": True, "openai": True, "groq": False, "huggingface": False, "gemini": False,
+                   "bulk": True, "live": True, "archive": True}
+TRIAL_PROVIDERS = ("groq", "huggingface", "gemini")   # switched off by default: quality tests only, never the live answer chain
 
 
 def _quiet(e: Exception) -> Exception:
@@ -93,14 +95,30 @@ FAST_STALL_S = float(os.environ.get("RAG_FAST_STALL_S", "1.2"))   # a fast provi
 # (input, output) from the provider's price list: Cerebras Qwen 3.8 27B $0.99 / $1.49 (checked 2026-11-15).
 FAST_BUDGET_USD = {"cerebras": float(os.environ.get("CEREBRAS_BUDGET_USD", "0") or 0),
                    "groq": float(os.environ.get("GROQ_BUDGET_USD", "0") or 0),
-                   "huggingface": float(os.environ.get("HF_BUDGET_USD", "0") or 0)}
+                   "huggingface": float(os.environ.get("HF_BUDGET_USD", "0") or 0),
+                   "gemini": float(os.environ.get("GEMINI_BUDGET_USD", "0") or 0)}
 FAST_PRICES = {"cerebras": (float(os.environ.get("CEREBRAS_PRICE_IN", "0.99")), float(os.environ.get("CEREBRAS_PRICE_OUT", "1.49"))),
                "groq": (float(os.environ.get("GROQ_PRICE_IN", "1")), float(os.environ.get("GROQ_PRICE_OUT", "1"))),
                # Hugging Face's router charges the serving provider's own price with no markup. Its price list
                # (router /v1/models, checked 2026-12-10) has six providers for Qwen4-35B-A3B at $0.04-0.06 in and
                # $0.30-0.36 out per million tokens. The highest is used, so spend is never undercounted whichever
                # provider the router picks. For another model, check its price there and set HF_PRICE_IN / HF_PRICE_OUT.
-               "huggingface": (float(os.environ.get("HF_PRICE_IN", "0.06")), float(os.environ.get("HF_PRICE_OUT", "0.36")))}
+               "huggingface": (float(os.environ.get("HF_PRICE_IN", "0.06")), float(os.environ.get("HF_PRICE_OUT", "0.36"))),
+               # Gemini, any model not listed in MODEL_PRICES: the dearest model allowed in trials (3.8 Flash from
+               # 1 January 2027), so spend is never undercounted. GEMINI_PRICE_IN / GEMINI_PRICE_OUT override it.
+               "gemini": (float(os.environ.get("GEMINI_PRICE_IN", "1.50")), float(os.environ.get("GEMINI_PRICE_OUT", "7.50")))}
+# Per-model prices where one provider's models differ ($ per million tokens in, out; output includes thinking).
+# Gemini (Google AI Studio price page, read 2026-12-11): 3.8 Flash is $0.75 / $3.75 until 31 December 2026 and
+# $1.50 / $7.50 from 1 January 2027 (the later price is used). The two Flash-Lite prices came from a cut-off copy of
+# that page: check them in Google AI Studio before relying on the spend total.
+MODEL_PRICES = {"gemini:gemini-3.8-flash": (1.50, 7.50), "gemini:gemini-3.5-flash-lite": (0.30, 2.50),
+                "gemini:gemini-3.1-flash-lite": (0.25, 1.50)}
+
+
+def fast_price(model: str) -> tuple[float, float]:
+    """$ per million tokens (in, out) for a fast provider's model: its own price, else its provider's."""
+    m = str(model or "")
+    return MODEL_PRICES.get(m) or MODEL_PRICES.get(m.replace("_", ".")) or FAST_PRICES.get(m.split(":", 1)[0], (0.0, 0.0))
 # Claude Haiku 5.5: $0.10 in / $0.50 out per million tokens for prompts up to 100K (checked 2026-11-20); answer prompts are ~2K tokens
 CLAUDE_PRICES = (float(os.environ.get("CLAUDE_PRICE_IN", "0.10")), float(os.environ.get("CLAUDE_PRICE_OUT", "0.50")))
 FAST_RESERVE_USD = 0.01   # minimum per-call reservation, held atomically across server instances
@@ -859,7 +877,7 @@ class Rag:
         # .get(..., 0.0) on each entry, not just the outer lookup: tests replace FAST_BUDGET_USD with a partial dict
         # (only the providers that test cares about), so a provider missing from it must default to 0, not KeyError.
         default = {"cerebras": FAST_BUDGET_USD.get("cerebras", 0.0), "groq": FAST_BUDGET_USD.get("groq", 0.0),
-                   "huggingface": FAST_BUDGET_USD.get("huggingface", 0.0),
+                   "huggingface": FAST_BUDGET_USD.get("huggingface", 0.0), "gemini": FAST_BUDGET_USD.get("gemini", 0.0),
                    "openai": OPENAI_DAILY_USD, "claude": float(os.environ.get("CLAUDE_BUDGET_USD", "0") or 0)}.get(name, 0.0)   # claude: 0 = no limit
         try:
             v = (self._settings()["cfg"].get("caps") or {}).get(name)
@@ -900,7 +918,7 @@ class Rag:
 
     def provider_caps(self, caps: dict) -> dict:
         sets = {}
-        for k in ("cerebras", "openai", "groq", "huggingface", "claude"):
+        for k in ("cerebras", "openai", "groq", "huggingface", "gemini", "claude"):
             if k in caps:
                 try:
                     v = float(caps[k])
@@ -927,9 +945,9 @@ class Rag:
         sw, out = self.provider_switches(), []
         for p in SWITCHABLE:
             row = {"id": p, "on": sw[p]}
-            if p in AI_PROVIDERS or p in ("groq", "huggingface"):
+            if p in AI_PROVIDERS or p in TRIAL_PROVIDERS:
                 row["tripped_until"] = self._tripped(p) or None
-            if p in ("cerebras", "groq", "huggingface", "claude"):
+            if p in ("cerebras", "claude") + TRIAL_PROVIDERS:
                 f = self.fast_spend(p)
                 row.update(spent=f["spent_usd"], cap=f["cap_usd"], left=f["left_usd"], unit="total", nocap=(p == "claude" and not f["cap_usd"]))
             elif p == "openai":
@@ -937,7 +955,7 @@ class Rag:
                 row.update(spent=u["spent"], cap=u["cap"], left=u["left"], unit="day")
             out.append(row)
         return {"providers": out, "order": self.answer_order(),
-                "caps": {k: self.cap(k) for k in ("cerebras", "openai", "groq", "huggingface", "claude")}}
+                "caps": {k: self.cap(k) for k in ("cerebras", "openai", "groq", "huggingface", "gemini", "claude")}}
 
     def _provider_on(self, model: str | None, ignore_trips: bool = False) -> bool:
         p = self.provider_of(model)
@@ -974,7 +992,8 @@ class Rag:
                 "answers": int(d.get("answers") or 0), "input_tokens": int(d.get("in") or 0), "output_tokens": int(d.get("out") or 0),
                 "since": d.get("since"), "price_per_million": CLAUDE_PRICES if provider == "claude" else FAST_PRICES.get(provider)}
 
-    def _reserved_provider_stream(self, provider: str, make_stream, *, system: str, user: str, max_tokens: int):
+    def _reserved_provider_stream(self, provider: str, make_stream, *, system: str, user: str, max_tokens: int,
+                                  model: str | None = None):
         """Reserve estimated upper-bound spend atomically before calling a capped provider.
 
         Release only after usage accounting finishes. A process crash leaves a conservative
@@ -985,11 +1004,12 @@ class Rag:
         if provider == "claude" and cap <= 0:
             yield from make_stream()
             return
-        prices = CLAUDE_PRICES if provider == "claude" else FAST_PRICES[provider]
+        prices = CLAUDE_PRICES if provider == "claude" else fast_price(model or provider)
         # UTF-8 byte length bounds ordinary text tokens conservatively; add message overhead
         # and room for reasoning tokens on fast inference models.
+        think = 0 if provider == "claude" else services.GEMINI_THINK_ROOM if provider == "gemini" else 500
         reserve = max(FAST_RESERVE_USD, ((len((system + user).encode("utf-8")) + 256) * prices[0]
-                                       + (max_tokens + (500 if provider != "claude" else 0)) * prices[1]) / 1e6)
+                                       + (max_tokens + think) * prices[1]) / 1e6)
         did = f"spend:{provider}"
         self.meta.update_one({"_id": did}, {"$setOnInsert": {"since": now(), "usd": 0.0, "reserved_usd": 0.0}}, upsert=True)
         got = self.meta.find_one_and_update(
@@ -1018,7 +1038,7 @@ class Rag:
 
     def _fast_spend(self, model: str, usage: dict) -> None:
         p = self._fast_provider(model)
-        price_in, price_out = FAST_PRICES.get(p, (0.0, 0.0))
+        price_in, price_out = fast_price(model)
         t_in, t_out = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
         usd = (t_in * price_in + t_out * price_out) / 1e6
         self.meta.update_one({"_id": f"spend:{p}"}, {"$inc": {"usd": usd, "in": t_in, "out": t_out, "answers": 1},
@@ -1777,7 +1797,7 @@ class Rag:
                     self.s, system=system, user=user, model=m, max_tokens=self.ANSWER_TOKENS, feature="rag.answer",
                     key=trial_key, retries=3 if model else 0, on_usage=self._fast_spend,
                     timeout=60 if model else httpx.Timeout(10, connect=1.5, read=FAST_STALL_S)),
-                    system=system, user=user, max_tokens=self.ANSWER_TOKENS)
+                    system=system, user=user, max_tokens=self.ANSWER_TOKENS, model=m)
             if m and m.startswith("claude-"):
                 return self._reserved_provider_stream("claude", lambda: services.claude_stream(
                     self.s, system=system, user=user, model=m, max_tokens=self.ANSWER_TOKENS,
@@ -2521,7 +2541,7 @@ class Rag:
                     time.sleep(1)
 
         # a handful of questions at a time keeps the whole test under a minute even with 100+ questions
-        # Groq and Cerebras: free tiers allow few requests a minute, so two at a time. Hugging Face is billed per
+        # Groq, Cerebras and Gemini: free tiers allow few requests a minute, so two at a time. Hugging Face is billed per
         # token with no such limit, so it runs as many at once as the other models (the speed sample stays one at a time).
         trial_fast = bool(model) and model.split(":")[0] in services.FAST_PROVIDERS and not model.startswith("huggingface:")
         with concurrent.futures.ThreadPoolExecutor(max_workers=2 if trial_fast else EVAL_WORKERS) as pool:

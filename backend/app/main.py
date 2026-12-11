@@ -482,6 +482,7 @@ def clean_mongo_uri(raw: str) -> str:
 #   POST /api/rag/answer                 {query}   public site knowledge only; the worker exposes it, rate-limited per IP
 #   POST /api/rag/site-search            {query}   website search (worlddigital.ai/search): one result per page
 #   POST /api/admin/rag/compare          side-by-side embedding test ({action: cleanup} removes it)
+#   POST /api/admin/rag/research         {q, model}   web research grounded in Google Search (Gemini; owner only)
 def rag() -> Rag:
     return Rag(settings(), store().db)
 
@@ -674,6 +675,15 @@ async def rag_compare(request: Request):
     if b.get("action") == "cleanup":
         return json_ok(await run_in_threadpool(_rag_call, lambda: rag().compare_cleanup()))
     return json_ok(await run_in_threadpool(_rag_call, lambda: rag().compare()))
+
+
+@app.post("/api/admin/rag/research", dependencies=[Depends(guard)])
+async def rag_research(request: Request):
+    """Web research for the owner: Gemini grounded in Google Search, with sources. {"q": "...", "model": optional}.
+    Off until Gemini is switched on with a spending cap; never used for visitor answers or saved to the knowledge base."""
+    b = await body_of(request)
+    q, m = str(b.get("q") or ""), b.get("model")
+    return json_ok(await run_in_threadpool(_rag_call, lambda: rag().research(q, m if isinstance(m, str) and m else None)))
 
 
 @app.post("/api/admin/rag/insights", dependencies=[Depends(guard)])

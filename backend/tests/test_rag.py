@@ -1110,6 +1110,99 @@ def test_gemini_is_off_capped_at_zero_and_priced_per_model(env):
     assert rg.fast_spend("gemini")["spent_usd"] == 2.8
 
 
+GROUNDED_TEXT = "Google's March 2026 core update finished on 27 March. Café owners saw shifts in Maps rankings."
+
+
+def grounded_reply(text=GROUNDED_TEXT):
+    a = "Google's March 2026 core update finished on 27 March."
+    b = "Café owners saw shifts in Maps rankings."
+    return {"candidates": [{
+        "content": {"role": "model", "parts": [{"text": "Let me think about this.", "thought": True}, {"text": text}]},
+        "finishReason": "STOP",
+        "groundingMetadata": {
+            "webSearchQueries": ["google march 2026 core update", "maps ranking update 2026"],
+            "searchEntryPoint": {"renderedContent": '<style>.chip{color:#1f1f1f}</style><a class="chip" href="https://www.google.com/search?q=x">x</a>'},
+            "groundingChunks": [{"web": {"uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AAA", "title": "searchengineland.com"}},
+                                {"web": {"uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/BBB", "title": "developers.google.com"}},
+                                {"web": {"uri": "http://insecure.example/x", "title": "insecure.example"}}],
+            "groundingSupports": [
+                {"segment": {"startIndex": 0, "endIndex": len(a.encode()), "text": a}, "groundingChunkIndices": [1, 0]},
+                {"segment": {"startIndex": len(a.encode()) + 1, "endIndex": len(text.encode()), "text": b}, "groundingChunkIndices": [0, 2]},
+                {"segment": {"startIndex": len(a.encode()) + 1, "endIndex": len(text.encode()), "text": b}, "groundingChunkIndices": [9]}]}}],
+        "usageMetadata": {"promptTokenCount": 120, "toolUsePromptTokenCount": 900, "candidatesTokenCount": 200, "thoughtsTokenCount": 300}}
+
+
+class GResp:
+    def __init__(self, code, data=None, text=""):
+        self.status_code, self._data, self.text = code, data, text or json.dumps(data or {})
+
+    def json(self):
+        return self._data
+
+
+def test_web_citations_follow_googles_supports():
+    from app import services
+    text, src = services.place_web_citations(GROUNDED_TEXT, grounded_reply()["candidates"][0]["groundingMetadata"]["groundingSupports"],
+                                             [c["web"] for c in grounded_reply()["candidates"][0]["groundingMetadata"]["groundingChunks"]])
+    # numbered in order of first use, placed before the full stop, the http page and an unknown chunk dropped
+    assert text == "Google's March 2026 core update finished on 27 March [1][2]. Café owners saw shifts in Maps rankings [2]."
+    assert [(s["n"], s["title"]) for s in src] == [(1, "developers.google.com"), (2, "searchengineland.com")]
+    # no segment text: Google's byte offsets are turned into character positions (é is two bytes)
+    t2, _ = services.place_web_citations("Café is open. Yes.", [{"segment": {"endIndex": len("Café is open.".encode())},
+                                                                  "groundingChunkIndices": [0]}], [{"uri": "https://a.example/", "title": "a"}])
+    assert t2 == "Café is open [1]. Yes."
+
+
+def test_grounded_research_call_shape_usage_and_refused_thinking(monkeypatch):
+    from app import services
+    from app.config import Settings
+    sent, got = [], {}
+    replies = [GResp(400, text='{"error":{"message":"thinking_level is not supported for this model"}}'), GResp(200, grounded_reply())]
+    monkeypatch.setattr(services.http, "post", lambda u, headers, json, timeout: sent.append((u, headers, __import__("copy").deepcopy(json))) or replies.pop(0))
+    monkeypatch.setattr(services, "record_usage", lambda f, m, u, **k: got.update(model=m, **u))
+    out = services.gemini_grounded(Settings(), question="What changed?", system="sys", model="gemini-3.8-flash", key="g", feature="t")
+    u, h, b = sent[0]
+    assert u == "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent" and h == {"x-goog-api-key": "g"}
+    assert b["tools"] == [{"google_search": {}}] and b["systemInstruction"]["parts"][0]["text"] == "sys"
+    assert b["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"} and "thinkingConfig" not in sent[1][2]["generationConfig"]
+    assert "Let me think" not in out["text"] and out["text"].startswith("Google's March 2026") and out["finish"] == "STOP"
+    assert out["queries"] == ["google march 2026 core update", "maps ranking update 2026"] and out["entry_html"].startswith("<style>")
+    # search results and thinking are billed: both counted
+    assert out["usage"] == {"prompt_tokens": 1020, "completion_tokens": 500} and got == {"model": "gemini:gemini-3.8-flash", "prompt_tokens": 1020, "completion_tokens": 500}
+    # no key: a clear message, nothing sent
+    with pytest.raises(services.ApiError):
+        services.gemini_grounded(Settings(), question="q", system="s", model="gemini-3.8-flash", key=" ")
+    assert len(sent) == 2
+
+
+def test_research_needs_the_switch_a_cap_and_counts_spend(env, monkeypatch):
+    c, _ = env
+    monkeypatch.setenv("GEMINI_API_KEY", "g-test")
+    main.settings.cache_clear()
+    monkeypatch.setattr(rag_mod.services.http, "post", lambda u, headers, json, timeout: GResp(200, grounded_reply()))
+    ask = lambda **b: c.post("/api/admin/rag/research", headers=H, json={"q": "What changed in Google Maps rankings?", **b})  # noqa: E731
+    r = ask()
+    assert r.status_code == 503 and "switched off" in r.json()["error"]
+    rg = rag_mod.Rag(main.settings(), db())
+    rg.provider_set("gemini", True)
+    r = ask()
+    assert r.status_code == 503 and "cap" in r.json()["error"]   # on, but its cap is still $0
+    rg.provider_caps({"gemini": 1})
+    assert ask(model="gpt-5.4-mini").status_code == 400
+    monkeypatch.setattr(rag_mod, "RESEARCH_DAILY", 1)
+    d = ask().json()
+    assert d["answer"].endswith("Maps rankings [2].") and [s["n"] for s in d["sources"]] == [1, 2] and d["model"] == "gemini-3.8-flash"
+    assert d["searches"] == 2 and d["left_today"] == 0 and d["search_suggestions_html"]
+    # tokens at 3.8 Flash prices plus each search at Google's paid rate, on the Gemini total; nothing held back afterwards
+    want = (1020 * 1.50 + 500 * 7.50) / 1e6 + 2 * rag_mod.services.SEARCH_USD
+    sp = rg.fast_spend("gemini")
+    assert d["cost_usd"] == round(want, 4) and sp["spent_usd"] == round(want, 4) and sp["reserved_usd"] == 0
+    r = ask()
+    assert r.status_code == 429 and "used up" in r.json()["error"]
+    # research never becomes a ready answer or a knowledge-base page
+    assert db()["rag_answers"].count_documents({}) == 0 and db()["rag_chunks"].count_documents({"url": {"$regex": "vertexaisearch"}}) == 0
+
+
 def test_live_answer_chain_fast_then_claude_then_openai(env, monkeypatch):
     c, w = env
     c.post("/api/admin/rag/index", headers=H, json={})

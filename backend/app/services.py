@@ -192,6 +192,86 @@ def fast_stream(s: Settings, *, system: str, user: str, model: str, max_tokens: 
     record_usage(feature, model, usage)
 
 
+GEMINI_NATIVE = "https://generativelanguage.googleapis.com/v1beta"
+# Grounding with Google Search on Gemini 3 and newer: 5,000 searches a month free, then $14 per 1,000 (Google's price
+# page, 2026-12-11). Every search is counted at the paid rate, so the spend total never reads low.
+SEARCH_USD = 0.014
+
+
+def gemini_grounded(s: Settings, *, question: str, system: str, model: str, key: str | None = None, timeout: float = 90,
+                    max_tokens: int = 8192, feature: str | None = None) -> dict:
+    """One Gemini answer grounded in Google Search (native generateContent with the google_search tool). Returns the
+    text with [n] markers placed from groundingSupports (web pages numbered in order of first use, one number per
+    page), the sources, the search queries, Google's search-suggestions HTML (searchEntryPoint, which Google requires
+    to be shown with grounded results) and token usage (thinking and search-result tokens included)."""
+    feature = feature or _caller()
+    key = (key or getattr(s, "gemini_api_key", "") or "").strip()
+    if not key:
+        raise ApiError("GEMINI_API_KEY missing", 503, "Web research is not set up yet: add the GEMINI_API_KEY secret.")
+    gen = {"maxOutputTokens": max_tokens, "thinkingConfig": {"thinkingLevel": "low"}}   # thinking counts against maxOutputTokens
+    body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": question}]}],
+            "tools": [{"google_search": {}}], "generationConfig": gen}
+    for _ in range(2):
+        r = http.post(f"{GEMINI_NATIVE}/models/{model}:generateContent", headers={"x-goog-api-key": key}, json=body, timeout=timeout)
+        if r.status_code == 400 and "thinking" in r.text.lower() and "thinkingConfig" in gen:
+            gen.pop("thinkingConfig")   # a model without thinking levels: ask again with its default
+            print(f"gemini {model}: thinking level refused, asking again without it", flush=True)
+            continue
+        break
+    if r.status_code >= 400:
+        raise ApiError(f"gemini {r.status_code}: {r.text[:200]}", 502, "Web research failed. Please try again.")
+    d = r.json()
+    cand = (d.get("candidates") or [{}])[0]
+    text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts") or [] if not p.get("thought"))
+    gm = cand.get("groundingMetadata") or {}
+    pages = [c.get("web") or {} for c in gm.get("groundingChunks") or []]
+    text, sources = place_web_citations(text, gm.get("groundingSupports") or [], pages)
+    um = d.get("usageMetadata") or {}
+    usage = {"prompt_tokens": int(um.get("promptTokenCount") or 0) + int(um.get("toolUsePromptTokenCount") or 0),
+             "completion_tokens": int(um.get("candidatesTokenCount") or 0) + int(um.get("thoughtsTokenCount") or 0)}
+    record_usage(feature, "gemini:" + model, usage)
+    return {"text": text.strip(), "sources": sources, "queries": [str(q)[:200] for q in gm.get("webSearchQueries") or []][:10],
+            "entry_html": str((gm.get("searchEntryPoint") or {}).get("renderedContent") or "")[:30000],
+            "usage": usage, "finish": cand.get("finishReason")}
+
+
+def place_web_citations(text: str, supports: list, pages: list) -> tuple[str, list[dict]]:
+    """[n] markers after each grounded sentence (before its full stop), pages numbered in order of first use.
+    Google gives segment offsets in UTF-8 bytes; the segment's own text is matched first, the offsets are the fallback.
+    Only https links are kept."""
+    raw = text.encode("utf-8")
+    char_at = lambda b: len(raw[:max(0, int(b or 0))].decode("utf-8", "ignore"))  # noqa: E731
+    marks: list[tuple[int, list[str]]] = []
+    for sp in supports:
+        seg = sp.get("segment") or {}
+        urls = [str(pages[i].get("uri") or "") for i in sp.get("groundingChunkIndices") or []
+                if isinstance(i, int) and 0 <= i < len(pages)]
+        urls = [u for u in dict.fromkeys(urls) if u.startswith("https://")]
+        if not urls:
+            continue
+        st = str(seg.get("text") or "")
+        pos = text.find(st, max(0, char_at(seg.get("startIndex")) - 40)) if st else -1
+        if pos < 0 and st:
+            pos = text.find(st)
+        end = pos + len(st) if pos >= 0 else char_at(seg.get("endIndex"))
+        marks.append((min(end, len(text)), urls))
+    marks.sort(key=lambda m: m[0])
+    order: dict[str, int] = {}
+    title = {str(p.get("uri") or ""): str(p.get("title") or "") for p in pages}
+    placed: dict[int, list[int]] = {}   # one marker group per position: two supports ending together share it
+    for end, urls in marks:
+        nums = placed.setdefault(end, [])
+        for u in urls:
+            n = order.setdefault(u, len(order) + 1)
+            if n not in nums:
+                nums.append(n)
+    for end, nums in sorted(placed.items(), reverse=True):
+        tag = "".join(f"[{n}]" for n in nums)
+        at = end - 1 if end > 0 and text[end - 1] in ".!?;:," else end
+        text = text[:at].rstrip() + " " + tag + text[at:]
+    return text, [{"n": n, "title": title.get(u) or u.split("/")[2], "url": u} for u, n in order.items()]
+
+
 def _fast_lines(r, usage: dict):
     for line in r.iter_lines():
         if not line.startswith("data:") or line[5:].strip() == "[DONE]":

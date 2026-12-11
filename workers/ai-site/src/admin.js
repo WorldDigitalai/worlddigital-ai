@@ -401,6 +401,11 @@ ${aiTable}
 <div><label>Content type</label><select name="type"><option value="">Everything</option><option value="website_page">Website pages</option><option value="product_page">Product pages</option><option value="blog_post">Blog posts</option></select></div></div>
 <input type="hidden" name="tenant" value=""><p class="muted" id="askwho" style="font-size:14px;margin:6px 0 0"></p>
 <p style="margin-top:12px"><button class="btn" type="submit" id="askb">Ask</button> <span id="amsg" class="muted"></span></p><div id="aout"></div></form>
+<h2 class="h" style="font-size:22px;margin-top:28px">Research the web</h2>
+<form id="rs" class="card" style="margin-top:10px"><label>Question</label><input name="q" maxlength="500" required placeholder="e.g. What changed in Google local search ranking this year?">
+<div class="two"><div><label>Model</label><select name="model"><option value="gemini-3.8-flash">Gemini 3.8 Flash (best)</option><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option><option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (cheapest)</option></select></div></div>
+<p class="muted" style="font-size:13px;margin:6px 0 0">Google Gemini searches Google and answers with links to the pages it used. Only admins see it: nothing is saved to the knowledge base or shown to visitors. ${(() => { const g = ((prov && prov.providers) || []).find((x) => x.id === 'gemini'); return g && g.on && g.cap > 0 ? 'Each question costs a few cents, counted against the Gemini spending cap.' : '<b>Switch Gemini on and give it a spending cap under AI providers to use this.</b>'; })()}</p>
+<p style="margin-top:12px"><button class="btn" type="submit" id="rsb">Research</button> <span id="rsmsg" class="muted"></span></p><div id="rsout"></div></form>
 <h2 class="h" style="font-size:22px;margin-top:28px">Sync history</h2>${table(['When', 'Type', 'Result', 'Pages', 'Errors', 'Time'], hist, 'No syncs yet.', 6)}
 ${insightsHtml}
 <h2 class="h" style="font-size:22px;margin-top:28px">All recent questions (chat, search and API)</h2>
@@ -448,6 +453,13 @@ if((x.j.passages||[]).length){var det=el('details',null,'margin-top:10px');det.a
 $('ask').onsubmit=function(e){e.preventDefault();var f=e.target,t=f.tenant.value;$('askb').disabled=true;$('amsg').textContent='Thinking…';
 var sc=f.scope.value==='ai+internal'?['ai','internal']:[f.scope.value];
 (t?post('/blog-admin/kb/tenants',{action:'ask',tenant:t,q:f.q.value}):post('/blog-admin/kb/ask',{q:f.q.value,sources:sc,types:f.type.value?[f.type.value]:null})).then(showAnswer)};
+$('rs').onsubmit=function(e){e.preventDefault();var f=e.target,o=$('rsout');o.textContent='';$('rsb').disabled=true;$('rsmsg').textContent='Searching the web… up to a minute.';
+post('/blog-admin/kb/research',{q:f.q.value,model:f.model.value}).then(function(x){$('rsb').disabled=false;if(!x.ok){$('rsmsg').textContent=err(x,'Research failed.');return}var d=x.j;
+$('rsmsg').textContent=(d.ms/1000).toFixed(1)+' s · '+d.searches+(d.searches===1?' search':' searches')+' · about $'+Number(d.cost_usd||0).toFixed(3)+' · '+d.left_today+' left today';
+o.appendChild(el('p',d.answer||'No answer came back. Try rewording the question.','margin-top:12px;font-size:16.5px;line-height:1.6;white-space:pre-wrap'));
+(d.sources||[]).forEach(function(s){var r=el('div',null,'font-size:14px;margin-top:4px');r.appendChild(el('b','['+s.n+'] '));if(/^https:/.test(s.url)){var a=el('a',s.title||s.url);a.href=s.url;a.target='_blank';a.rel='noopener noreferrer';r.appendChild(a)}else r.appendChild(el('span',s.title||''));o.appendChild(r)});
+if((d.queries||[]).length)o.appendChild(el('div','Google searches: '+d.queries.join(' · '),'font-size:13px;color:#4A5B70;margin-top:8px'));
+if(d.search_suggestions_html){var fr=document.createElement('iframe');fr.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');fr.title='Google Search suggestions';fr.srcdoc='<base target="_blank">'+d.search_suggestions_html;fr.style.cssText='display:block;width:100%;height:72px;border:0;margin-top:8px';o.appendChild(fr)}})};
 $('inew').onsubmit=function(e){e.preventDefault();var f=e.target;$('imsg').textContent='Adding…';post('/blog-admin/kb/internal',{action:'add-doc',title:f.title.value,text:f.text.value}).then(function(x){$('imsg').textContent=x.ok?'Added ('+x.j.chunks+' chunks).':err(x,'Could not add.');if(x.ok)setTimeout(function(){location.reload()},1200)})};
 document.querySelectorAll('[data-i-del]').forEach(function(b){b.onclick=function(){if(!confirm('Remove "'+b.dataset.name+'" from private company knowledge?'))return;post('/blog-admin/kb/internal',{action:'remove-doc',url:b.dataset.iDel}).then(function(x){if(x.ok)location.reload();else alert(err(x,'Could not remove.'))})}});
 $('tnew').onsubmit=function(e){e.preventDefault();var f=e.target;$('tmsg').textContent='Creating…';post('/blog-admin/kb/tenants',{action:'create',name:f.name.value,website:f.website.value}).then(function(x){if(!x.ok){$('tmsg').textContent=err(x,'Could not create.');return}
@@ -749,7 +761,7 @@ export async function handleAdmin(req, env, url, store, ctx, { pingNow, prod }) 
     const r = await backend(env, 'POST', '/api/admin/rag/insights', { action: 'ready' }, 60000);
     return readyPage(nonce, ed, r.ok ? r.data : { error: r.data.error || 'Could not load the ready answers.' });
   }
-  const kb = /^\/blog-admin\/kb\/(index|ask|eval|tenants|internal|insights|providers)$/.exec(path);
+  const kb = /^\/blog-admin\/kb\/(index|ask|eval|tenants|internal|insights|providers|research)$/.exec(path);
   if (kb && method === 'POST') {
     let b = {}; try { b = await req.json(); } catch {}
     if (!b || typeof b !== 'object' || JSON.stringify(b).length > 210000) return json({ error: 'Bad request.' }, 400);
@@ -764,6 +776,7 @@ export async function handleAdmin(req, env, url, store, ctx, { pingNow, prod }) 
       ask: () => backend(env, 'POST', '/api/admin/rag/ask', { q: String(b.q || '').slice(0, 500),
         sources: (Array.isArray(b.sources) ? b.sources : ['ai']).filter((x) => SCOPES.includes(x)), types: Array.isArray(b.types) ? b.types.slice(0, 3) : null }, 90000),
       internal: () => backend(env, 'POST', '/api/admin/rag/internal', { action: b.action, title: b.title, text: b.text, url: b.url }, 120000),
+      research: () => backend(env, 'POST', '/api/admin/rag/research', { q: String(b.q || '').slice(0, 500), model: typeof b.model === 'string' ? b.model.slice(0, 40) : null }, 120000),
       tenants: () => backend(env, 'POST', '/api/admin/rag/tenants', b, b.action === 'index-site' ? 280000 : 90000),
       insights: () => backend(env, 'POST', '/api/admin/rag/insights', { action: ['correct', 'uncorrect', 'report', 'ready-remove', 'pages', 'fix-grammar'].includes(b.action) ? b.action : 'report',
         source: typeof b.source === 'string' && /^tenant:[a-z0-9-]{1,80}$/.test(b.source) ? b.source : 'ai', days: 30,

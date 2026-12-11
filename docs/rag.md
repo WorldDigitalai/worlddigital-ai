@@ -187,6 +187,7 @@ All `/api/admin/rag/*` endpoints, and `/api/rag/search`, need the `x-internal-to
 | GET | `/api/admin/rag/questions?days=` | | Chat and API questions |
 | POST | `/api/admin/rag/internal` | `{action: list\|add-doc\|remove-doc, title, text, url}` | Private company knowledge |
 | POST | `/api/admin/rag/tenants` | `{action, tenant, …}` | Customer knowledge bases |
+| POST | `/api/admin/rag/research` | `{q, model}` | Web research grounded in Google Search (Gemini), with sources. Owner only; see Web research below |
 | POST | `/api/rag/search` | `{query, limit, types, categories, language}` | Public-site retrieval for our own agents |
 | POST | `/api/rag/answer` | `{query, types}` | Public-site answer with sources. Limited per IP per day (`RAG_API_DAILY_LIMIT`) and in total (`RAG_API_DAILY_TOTAL`) |
 
@@ -279,6 +280,7 @@ assistant must say it doesn't know. Reported metrics:
 | `RAG_RERANK` | off (production: `1`) | `1` = rerank results with Workers AI (`bge-reranker-base`) |
 | `RAG_COMPARE_MODEL` | `@cf/baai/bge-m3` | Model for the side-by-side test |
 | `GEMINI_API_KEY`, `GEMINI_BUDGET_USD`, `GEMINI_PRICE_IN` / `_OUT` | –, `0`, `1.50` / `7.50` | Gemini trials (see Google Gemini below) and web research |
+| `RAG_RESEARCH_MODEL`, `RAG_RESEARCH_DAILY` | `gemini-3.8-flash`, `25` | Web research: default model, questions a day (all admins together) |
 | `RAG_WORKERS_AI_URL` | `https://worlddigital.ai/api/internal/ai` | Site worker's Workers AI endpoint |
 | `CHAT_DAILY_LIMIT` | `40` | Website chat limit per IP |
 | `TOOLS_API_TOKEN` | – | Worker ↔ backend and workflow ↔ backend auth |
@@ -427,6 +429,35 @@ visitor answers.
     is never undercounted.
 - **Cost of one full test** (about 160 answers at roughly 2,200 tokens in and 300 out): about $0.20 on 3.5
   Flash-Lite and about $0.90 on 3.8 Flash.
+
+## Web research (Google Search through Gemini, admin only)
+
+"Research the web" on the admin knowledge-base page asks Gemini a question with Google Search grounding
+(`services.gemini_grounded`: the native `generateContent` call with the `google_search` tool). It's for the owner's
+own research, such as checking what changed in search or what competitors publish. It's kept apart from the
+knowledge base: it never answers visitors, it's never saved as a ready answer and it's never indexed.
+
+- **Turning it on:** the same Gemini switch and spending cap as the trials (both start off and at $0). The backend
+  needs the `GEMINI_API_KEY` secret (`deploy-backend.yml` passes it). A cap below what one question can use
+  (`RESEARCH_RESERVE_USD`) is refused with a message saying so.
+- **Answer and sources:** the answer is plain text with `[n]` markers placed from Google's `groundingSupports`. Pages
+  are numbered in order of first use, one number per page. Google gives segment positions in UTF-8 bytes, so the
+  segment's own text is matched first and the byte offsets are only the fallback. Only `https` links are kept. They
+  are Google's redirect links (`vertexaisearch.cloud.google.com`), titled with the site's domain.
+- **Google's search suggestions:** Google's terms require showing the `searchEntryPoint` chips with grounded
+  answers. The page shows them as Google sends them, in a sandboxed frame (no scripts, no access to the admin page);
+  a click opens the Google search in a new tab.
+- **Limits:** 25 questions a day for all admins together (`RAG_RESEARCH_DAILY`), counted atomically per day in
+  `rag_meta` (`research:<date>`). Each question first reserves `RESEARCH_RESERVE_USD` under the Gemini cap, so
+  questions running at the same moment can't go over it.
+- **Spend:** tokens are counted with Google's `usageMetadata`. Search results the model read
+  (`toolUsePromptTokenCount`) count as input and thinking (`thoughtsTokenCount`) as output. Each search the model
+  ran is added at Google's paid rate (`services.SEARCH_USD`, $14 per 1,000) even though the first 5,000 a month
+  are free, so the total never reads low. Both go on the Gemini spend total (`spend:gemini`) with the trials.
+- **Thinking:** research asks for the "low" thinking level (it helps choose searches). A model that refuses the
+  setting is asked again without it.
+- **Prompt:** short summary first, then key points, with each figure dated and attributed, disagreements and thin
+  evidence called out, and web page text treated as untrusted.
 
 ## Cerebras spending cap
 

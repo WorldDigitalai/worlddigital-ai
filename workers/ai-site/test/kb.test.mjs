@@ -186,3 +186,18 @@ test('caps boxes: only values the backend sent are shown, and only edited boxes 
   assert.ok(!html.includes('data-cap="groq"') && !html.includes('data-cap="claude"'), 'a cap the backend did not send is not shown as 0');
   assert.ok(html.includes("Number(i.value)===Number(i.dataset.orig)") && html.includes('stops '), 'unchanged boxes are skipped; a $0 cap asks first');
 });
+
+test('web research form: off until Gemini has a switch and a cap, safe links, Google suggestions sandboxed', async () => {
+  const page = async (g) => (await kbPage('N', ed, st, {}, [], [], {}, null, 30, { providers: [{ id: 'gemini', ...g }], caps: {}, order: [] })).text();
+  const off = await page({ on: false, cap: 0 });
+  assert.match(off, /<form id="rs"/);
+  assert.match(off, /Switch Gemini on and give it a spending cap/);
+  assert.match(await page({ on: true, cap: 0 }), /Switch Gemini on and give it a spending cap/);
+  const on = await page({ on: true, cap: 2 });
+  assert.match(on, /counted against the Gemini spending cap/);
+  for (const m of ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']) assert.ok(on.includes(`value="${m}"`), m);
+  assert.match(on, /post\('\/blog-admin\/kb\/research',\{q:f\.q\.value,model:f\.model\.value\}\)/);
+  assert.match(on, /if\(\/\^https:\/\.test\(s\.url\)\)/);                       // only https sources become links
+  assert.match(on, /setAttribute\('sandbox','allow-popups allow-popups-to-escape-sandbox'\)/);   // no scripts, no same-origin
+  assert.match(on, /rel='noopener noreferrer'/);
+});

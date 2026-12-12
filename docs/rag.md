@@ -20,6 +20,7 @@ worlddigital.ai (Cloudflare Worker)                         Backend (FastAPI, Cl
  ├ /api/tools/chat  (AI Ahmad) ─────────────────────────────▶ /api/tools/chat → Rag.context(["ai"])
  └ /api/rag/answer  (public, CORS) ─────────────────────────▶ /api/rag/answer → Rag.answer(["ai"])
 GitHub Actions "Knowledge base (RAG) index", nightly 09:37 UTC ─▶ batched incremental sync, then quality test
+                                                                (full on Mondays, a 30-question sample on other nights)
 ```
 
 ### Knowledge kept apart (sources)
@@ -335,8 +336,8 @@ client IP forwarded for the limit). It's listed in `/llms.txt`.
 ## Sync
 
 - **Nightly:** GitHub Actions `rag-index.yml` at 09:37 UTC runs an incremental sync in batches of 20, fails if the
-  run isn't `ok`, then runs the quality test. It fails below 75%. A manual run can choose a full rebuild and ask a
-  test question.
+  run isn't `ok`, then runs the quality test: the full set on Mondays, a 30-question sample on the other nights (see
+  "Nightly sample" below). A manual run can choose a full rebuild and ask a test question.
 - **On publish:** the blog editor re-indexes a post when it's published, updated or unpublished. A changed slug
   also removes the old URL.
 - **Admin:** "Sync changed pages" and "Full rebuild" on `/blog-admin/kb`. Both run in batches of 15 from the
@@ -393,6 +394,23 @@ assistant must say it doesn't know. Reported metrics:
 - **Latency:** average and p95 per answer.
 - **Multi-part questions:** a case with `urls_all` (one list of right pages per part) passes only when a page for
   every part is retrieved and cited; `all_parts_answered` is the share that did.
+
+### Nightly sample
+
+Running all 138 questions every night spent more on tests than visitors cost. So the full test runs on Mondays (its
+own cron, `37 9 * * 1`), and the other nights (`37 9 * * 0,2-6`) ask 30 of them:
+
+- **Spread over the whole set:** `{"limit": 30, "offset": <day number>}` picks 30 questions evenly across the file
+  (every question type), and the offset moves the spread each night: 5 spreads of 30 hold all 138, so a few nights
+  of samples ask every question. The same offset always asks the same questions.
+- **Cheaper:** no speed sample (`"speed": 0`; the nightly browser check times the live chat) and no ready-answer check,
+  so a sample writes 30 answers, about a fifth of a full test. A week is 6 × 30 + one full test, about a third of
+  running the full test every night.
+- **Scored apart:** saved as `eval_sample` (score, spread, failed questions), shown on its own line in the admin and
+  in the MCP `quality_and_speed` tool. The main score is always the last full test.
+- **Gate:** the full test needs 98%. A sample fails the workflow on its second failed question (one can be the odd
+  question the full test also misses).
+- A manual quick test (`eval_limit`) is a sample too: it uses the same spread and is saved as `eval_sample`.
 
 ### Unseen questions (`backend/app/rag_eval_holdout.json`)
 
@@ -480,7 +498,7 @@ trick questions. Each expected word and right page was checked against the index
 |---|---|
 | Embeddings | About 100k tokens for a full rebuild of the site (about 50 pages). That's well under one cent at `text-embedding-3-small` pricing (about $0.02 per million tokens). Nightly syncs re-embed only changed pages, close to $0. Each question embeds about 20 tokens |
 | Answers | Most of the cost. About 3–5k input tokens per answer with the configured mini model: fractions of a cent each, so a few dollars per thousand questions. Check current OpenAI pricing |
-| Quality test | 23 answers per night, about 30 × 23 ≈ 700 answers a month |
+| Quality test | A 30-question sample on six nights and the full 138 on Mondays: about 320 answers a week (about 1,400 a month), a third of running the full test nightly. Answers run on `RAG_EVAL_MODEL`, not the live fast model |
 | MongoDB Atlas | M0 free tier: about 10 MB of 512 MB used, 2 of 3 search indexes. Each customer knowledge base adds roughly 4 MB. Move to a paid tier (backups) before storing paying customers' documents, or past about 350 MB |
 | Cloud Run, GitHub Actions | Within free usage at current volume |
 
@@ -654,7 +672,7 @@ counted and not stopped. Per-kind answer counts are a second guard:
 | Kind | Limit / day | What counts |
 |---|---|---|
 | bulk | 150 (`RAG_OPENAI_BULK_PER_DAY`) | preparing ready answers (warm) and per-page questions |
-| tests | 140 (`RAG_OPENAI_TESTS_PER_DAY`) | quality tests and admin answers (one full 138-question test) |
+| tests | 140 (`RAG_OPENAI_TESTS_PER_DAY`) | quality tests and admin answers (one full 138-question test; the nightly sample uses 30) |
 | backup | 100 (`RAG_OPENAI_BACKUP_PER_DAY`) | live visitor answers that fell through to OpenAI |
 
 Past a limit: warm stops and reports `paused_for_today` (the rest waits for the next day); a quality test on an OpenAI

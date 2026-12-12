@@ -628,8 +628,20 @@ async def rag_ask(request: Request):
 @app.post("/api/admin/rag/eval", dependencies=[Depends(guard)])
 async def rag_eval(request: Request):
     """Runs the quality test. {"model": "..."} tries another answer model (allow-listed) without changing the site.
-    {"set": "holdout"} runs the unseen questions instead of the main ones (scored apart, see docs/rag.md)."""
+    {"set": "holdout"} runs the unseen questions instead of the main ones (scored apart, see docs/rag.md).
+    {"limit": n, "offset": i, "speed": s} asks an even spread of n questions (offset i picks which spread, so the nightly
+    sample covers every question over a few nights) with s questions in the speed sample; it is kept apart from the full score."""
     b = await body_of(request) if (await request.body()).strip() else {}
+
+    def num(key: str, lo: int, hi: int) -> int | None:
+        v = b.get(key)
+        if v is None or v == "":
+            return None
+        try:
+            return max(lo, min(int(v), hi))
+        except (TypeError, ValueError):
+            raise ApiError(f"bad {key}", 400, f"{key} must be a whole number.") from None
+
     asked = str(b.get("model") or "").strip()
     default_model = (os.environ.get("RAG_EVAL_MODEL") or "").strip()
     model = asked or default_model or None   # tests use their own model so they do not spend the live provider's allowance
@@ -639,13 +651,15 @@ async def rag_eval(request: Request):
         raise ApiError("model not allowed", 400, f"Model must be one of: {', '.join(EVAL_MODELS)}")
     if tier and tier not in ("priority", "default", "flex"):
         raise ApiError("tier not allowed", 400, "Tier must be priority, default or flex.")
-    limit = max(5, min(int(b.get("limit") or 0), 124)) if b.get("limit") else None
+    limit = num("limit", 5, 124) if b.get("limit") else None
+    offset, speed = num("offset", 0, 10**9) or 0, num("speed", 0, 100)
     retrieval = str(b.get("retrieval") or "").strip() or None
     if retrieval and retrieval not in ("text", "hybrid"):
         raise ApiError("retrieval not allowed", 400, "Retrieval must be text or hybrid.")
     which = str(b.get("set") or "golden")[:20]
     return json_ok(await run_in_threadpool(_rag_call, lambda: rag().evaluate(model, tier, limit, retrieval,
-                                                                                         request.headers.get("x-claude-token") or None, save, which)))
+                                                                                         request.headers.get("x-claude-token") or None, save, which,
+                                                                                         offset=offset, speed=speed)))
 
 
 EVAL_MODELS = ("groq:openai/gpt-oss-120b", "groq:qwen/qwen3.8-27b", "cerebras:gpt-oss-120b", "cerebras:qwen-3.8-27b",

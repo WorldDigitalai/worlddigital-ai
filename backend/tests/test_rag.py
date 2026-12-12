@@ -493,6 +493,42 @@ def test_unseen_questions_scored_apart_with_every_part_checked(env, monkeypatch,
     assert not st["eval"]   # the main score is untouched
 
 
+def test_nightly_sample_moves_through_every_question_and_keeps_the_full_score(env, monkeypatch, tmp_path):
+    c, _ = env
+    qs = [f"test question number {i}" for i in range(13)]
+    f = tmp_path / "eval.json"
+    f.write_text(json.dumps([{"q": q, "expect": [], "tag": "t"} for q in qs]))
+    asked = []
+
+    def answer(self, q, k=None, sources=None, **kw):
+        asked.append(q)
+        return {"answer": "That is on the services page [1].", "covered": True, "facts": {},
+                "sources": [{"url": "https://worlddigital.ai/services"}], "passages": [{"url": "https://worlddigital.ai/services"}]}
+    monkeypatch.setattr(rag_mod.Rag, "answer", answer)
+    monkeypatch.setattr(rag_mod, "EVAL_FILE", f)
+    monkeypatch.setattr(rag_mod, "EVAL_WORKERS", 1)
+    db()["rag_meta"].insert_one({"_id": "eval", "total": 138, "passed": 137, "score": 99})   # the last full test
+    seen, nights = set(), []
+    for day in (20799, 20800, 20801):   # 5 of 13 questions a night: ceil(13 / 5) = 3 nights ask every one of them
+        asked.clear()
+        r = c.post("/api/admin/rag/eval", headers=H, json={"limit": "5", "offset": str(day), "speed": "0"}).json()
+        assert r["total"] == r["passed"] == 5 and len(asked) == len(set(asked)) == 5, asked   # 5 different ones, no speed sample
+        assert r["sample"] == {"of": 13, "spread": day % 3 + 1, "spreads": 3} and r["metrics"]["avg_ms"] is None
+        seen |= set(asked); nights.append(list(asked))
+    assert seen == set(qs)
+    asked.clear()   # the same night's offset asks the same questions again (two runs on one day compare like with like)
+    c.post("/api/admin/rag/eval", headers=H, json={"limit": "5", "offset": "20801", "speed": "0"})
+    assert asked == nights[-1]
+    st = c.get("/api/admin/rag", headers=H).json()
+    assert st["eval"]["total"] == 138 and st["eval"]["score"] == 99   # a sample never replaces the full test's score
+    assert st["eval_sample"]["total"] == 5 and st["eval_sample"]["sample"]["of"] == 13 and st["eval_sample"]["failed"] == []
+    asked.clear()   # without a speed setting, the speed sample asks again (one at a time)
+    c.post("/api/admin/rag/eval", headers=H, json={"limit": "5"})
+    assert len(asked) == 10
+    for bad in ({"limit": "5", "offset": "soon"}, {"limit": "5", "speed": "fast"}):
+        assert c.post("/api/admin/rag/eval", headers=H, json=bad).status_code == 400
+
+
 def test_unseen_questions_stay_apart_from_the_main_set():
     norm = lambda t: " ".join(re.findall(r"[a-z0-9$.]+", t.lower()))  # noqa: E731
     golden = json.loads(rag_mod.EVAL_FILE.read_text())

@@ -2810,7 +2810,7 @@ class Rag:
     # answer-quality tests ------------------------------------------------------
     def evaluate(self, model: str | None = None, tier: str | None = None, limit: int | None = None,
                  retrieval: str | None = None, claude_key: str | None = None, save: bool = False,
-                 which: str = "golden") -> dict:
+                 which: str = "golden", *, offset: int = 0, speed: int | None = None) -> dict:
         """Golden questions. Per question: expected page retrieved (and at which rank), expected page cited,
         expected words in the answer, and for questions we have no answer to, that the assistant says so.
         Facts are checked too: an answer fails if it has a price, percentage or duration that none of its sources
@@ -2818,16 +2818,24 @@ class Rag:
         it cites (answer_facts). A multi-part question ("urls_all": one list of right pages per part) also needs a
         page for every part found and cited.
         which="holdout" runs the unseen questions instead (rag_eval_holdout.json): no speed sample or ready-answer
-        check, and the result is kept apart from the main score."""
+        check, and the result is kept apart from the main score.
+        limit: a sample of that many questions, spread evenly over the whole set (every question type); offset picks
+        which spread, and moving it by one each night asks every question within ceil(total / limit) nights. A sample
+        is saved as eval_sample: it never replaces the full test's score. speed: questions in the speed sample
+        (default SPEED_SAMPLE; 0 skips it)."""
         if which not in EVAL_SETS:
             raise ApiError("bad set", 400, f"Question set must be one of: {', '.join(EVAL_SETS)}")
         f = EVAL_FILE if which == "golden" else COMPARE_SETS[which]
         if not f.exists():
             raise ApiError("no set", 400, f"The {which} question set isn't there yet ({f.name}).")
         cases = json.loads(f.read_text())
-        if limit:  # quick check (e.g. a slow model): an even spread of question types
-            step = max(1, len(cases) // limit)
-            cases = cases[::step][:limit]
+        full_set = len(cases)
+        sample = bool(limit) and limit < full_set
+        if sample:  # a quick check (a slow model) or the nightly sample: `limit` questions spread over the whole set.
+            # `spreads` of them, each one step of total / (limit * spreads) along: together they hold every question
+            spreads = -(-full_set // limit)
+            spread = offset % spreads
+            cases = [cases[(i * spreads + spread) * full_set // (limit * spreads)] for i in range(limit)]
         if model and self._is_openai(model):   # an OpenAI test needs one answer per question from today's test limit
             daily = self.openai_daily()
             left = min(daily["tests"]["left"], int(daily["usd"]["left"] / OPENAI_EST_ANSWER_USD))
@@ -2928,10 +2936,11 @@ class Rag:
                             **({"parts": len(groups), "parts_found": parts_found, "parts_cited": parts_cited} if groups else {}), **({"weak_claims": fa["weak"]} if fa.get("weak") else {}),
                             "answer": a["answer"][:300], "sources": urls[:3], "ms": ms})
         # Speed is measured separately, one question at a time (answers in parallel are slower and would mislead):
-        # a fixed sample of the first SPEED_SAMPLE non-trick questions, asked fresh.
+        # a fixed sample of the first SPEED_SAMPLE (or `speed`) non-trick questions, asked fresh.
         lat, first, search_lat, stage = [], [], [], {}
         self._local.tier, self._local.retrieval, self._local.claude_key = tier, retrieval, claude_key
-        for c in [c for c in cases if not c.get("negative")][:SPEED_SAMPLE] if which == "golden" else []:
+        n_speed = SPEED_SAMPLE if speed is None else max(0, min(int(speed), SPEED_SAMPLE))
+        for c in [c for c in cases if not c.get("negative")][:n_speed] if which == "golden" else []:
             t0 = time.monotonic()
             try:
                 a = self.answer(c["q"], sources=c.get("sources") or ["ai"], fresh=True, model=model)
@@ -2969,11 +2978,13 @@ class Rag:
                               "search_ms": round(sum(search_lat) / len(search_lat)) if search_lat else None,
                               **{f"search_{k}": round(sum(v) / len(v)) for k, v in stage.items() if v},
                               "first_words_p95_ms": first[min(len(first) - 1, int(len(first) * 0.95))] if first else None},
-                  "results": results, "set": which, "at": now()}
+                  "results": results, "set": which, "at": now(),
+                  **({"sample": {"of": full_set, "spread": spread + 1, "spreads": spreads}} if sample else {})}
         if which == "golden" and not limit and not model and not tier and not retrieval:
             report["ready"] = self._ready_check(cases)
         if not model or save:  # a trial of another answer model does not replace the live site's score in the admin; the default test model (RAG_EVAL_MODEL) does
             key = "eval" if which == "golden" else f"eval_{which}"   # the unseen questions' score is kept apart
+            key += "_sample" if sample else ""   # and so is a sample's: the score shown is the last full test
             self.meta.replace_one({"_id": key}, {"_id": key, **report}, upsert=True)
         return {**report, "at": _iso(report["at"])}
 
@@ -3269,6 +3280,11 @@ class Rag:
         running = list(self.syncs.find({"status": "running"}, {"urls": 1, "done": 1}))
         recent = list(self.syncs.find({"started": {"$gte": now() - timedelta(days=30)}}, {"stats.removed_urls": 1, "status": 1, "stats.errors": 1}))
         ls = self.meta.find_one({"_id": f"last_success:{src}"}) or {}
+        es = self.meta.find_one({"_id": "eval_sample"}, {"total": 1, "passed": 1, "score": 1, "at": 1, "sample": 1,
+                                                         "results.q": 1, "results.ok": 1}) or {}
+        sample = {k: _iso(es[k]) for k in ("total", "passed", "score", "at", "sample") if k in es}
+        if es:
+            sample["failed"] = [r.get("q") for r in es.get("results") or [] if not r.get("ok")][:10]
         return {
             "sites": {s: {"pages": self.pages.count_documents({"source": s}), "chunks": self.chunks.count_documents({"source": s}),
                           "last_update": last(s)} for s in SITES},
@@ -3294,5 +3310,6 @@ class Rag:
             "eval": {k: _iso(v) for k, v in ev.items() if k in ("total", "passed", "score", "at", "metrics")},
             "eval_holdout": {k: _iso(v) for k, v in (self.meta.find_one({"_id": "eval_holdout"}, {"_id": 0, "results": 0}) or {}).items()
                              if k in ("total", "passed", "score", "at", "metrics", "by_tag")},
+            "eval_sample": sample,   # the nightly sample (the full test runs weekly): its score and the questions it failed
             "questions_30d": self.questions.count_documents({"at": {"$gte": now() - timedelta(days=30)}}),
         }

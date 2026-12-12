@@ -366,6 +366,11 @@ ${removed ? `<details style="margin-top:8px"><summary>Pages removed in the last 
     stat('Facts right', pc(em.factual_accuracy), 'no made-up price or figure, right yes or no'), stat('Sentences backed by the page they cite', pc(em.claim_support), `${pc(em.claims_cited)} of sentences cite a page`),
     stat('Made-up answers', pc(em.unsupported_answer_rate), 'to questions the site does not cover'), stat('First words shown', ms(em.first_words_ms), `slowest 5%: ${ms(em.first_words_p95_ms)}`), stat('Full answer written', ms(em.avg_ms), `slowest 5%: ${ms(em.p95_ms)}`)]) : '<p class="muted">Not run yet.</p>'}
 ${(() => {
+    const s = st.eval_sample || {}; const of = (s.sample || {}).of; const miss = s.failed || [];
+    if (!s.total) return '';
+    return `<p class="muted" style="margin-top:10px">Nightly sample: <b>${n(s.passed)}/${n(s.total)}</b> passed (${s.score}%)${of ? ` from the ${n(of)} questions` : ''} · ${esc(fmt(s.at))}. The full test above runs on Mondays.${miss.length ? ` Failed: ${miss.map(esc).join(' · ')}` : ''}</p>`;
+  })()}
+${(() => {
     const h = st.eval_holdout || {}; const hm = h.metrics || {};
     if (!h.total) return '';
     return `<p class="muted" style="margin-top:10px">Unseen questions (never used for tuning): <b>${n(h.passed)}/${n(h.total)}</b> passed (${h.score}%) · right page found ${pc(hm.retrieval_hit_rate)} · facts right ${pc(hm.factual_accuracy)}${hm.all_parts_answered != null ? ` · every part of multi-part questions answered ${pc(hm.all_parts_answered)}` : ''} · ${esc(fmt(h.at))}</p>`;

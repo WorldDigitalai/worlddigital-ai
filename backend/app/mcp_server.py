@@ -228,9 +228,9 @@ def build(settings, rag, db, public_url: str):
 
     @mcp.tool(title="Answer quality and speed", annotations=READ_ONLY)
     async def quality_and_speed() -> str:
-        """The latest result of the site's answer quality test (questions passed, made-up answers, speed to first words
-        and full answer), how many ready answers are prepared, which models write answers, and how often today's
-        answers fell back to a backup model."""
+        """The latest result of the site's full answer quality test (weekly: questions passed, made-up answers, speed to
+        first words and full answer) and of the nightly sample, how many ready answers are prepared, which models write
+        answers, and how often today's answers fell back to a backup model."""
         def get():
             from . import rag as rag_mod
             r = rag()
@@ -238,12 +238,16 @@ def build(settings, rag, db, public_url: str):
             m = ev.get("metrics") or {}
             today = r.meta.find_one({"_id": f"metrics:{datetime.now(timezone.utc):%Y-%m-%d}"}) or {}
             failed = [x.get("q") for x in ((r.meta.find_one({"_id": "eval"}, {"results": 1}) or {}).get("results") or []) if not x.get("ok")]
+            es = r.meta.find_one({"_id": "eval_sample"}, {"passed": 1, "total": 1, "at": 1, "sample": 1, "results.q": 1, "results.ok": 1}) or {}
             return {"quality_test": {"passed": ev.get("passed"), "total": ev.get("total"), "run_at": ev.get("at"),
                                      "failed_questions": failed[:10], "made_up_answers_pct": m.get("unsupported_answer_rate"),
                                      "right_page_found_pct": m.get("retrieval_hit_rate"), "right_page_cited_pct": m.get("citation_accuracy"),
                                      "facts_right_pct": m.get("factual_accuracy"), "sentences_backed_by_cited_page_pct": m.get("claim_support"),
                                      "first_words_ms": m.get("first_words_ms"), "first_words_slowest_5pct_ms": m.get("first_words_p95_ms"),
                                      "full_answer_ms": m.get("avg_ms"), "search_ms": m.get("search_ms")},
+                    "nightly_sample": {"passed": es.get("passed"), "total": es.get("total"), "of": (es.get("sample") or {}).get("of"),
+                                       "run_at": es.get("at"), "failed_questions": [x.get("q") for x in es.get("results") or [] if not x.get("ok")][:10]}
+                                      if es else None,
                     "ready_answers": r.answers.count_documents({"v": r._content_version()}),
                     "answer_models_in_order": [x for x in [rag_mod.ANSWER_MODEL, *rag_mod.ANSWER_FALLBACKS, settings().openai_model] if x],
                     "cerebras_spend": r.fast_spend("cerebras"),

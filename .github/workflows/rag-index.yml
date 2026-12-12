@@ -1,13 +1,16 @@
 name: Knowledge base (RAG) index
 # Nightly: re-reads every worlddigital.ai page, re-embeds only what changed, removes deleted pages.
 # The chat assistant (AI Ahmad) and the blog draft writer answer from this index.
-# Then runs the answer-quality test (backend/app/rag_eval.json) and reports the score.
+# Then runs the answer-quality test (backend/app/rag_eval.json) and reports the score: the full set on Mondays, and on
+# the other nights a 30-question sample, a different spread of questions each night (all of them within 5 nights).
+# The sample is scored apart (eval_sample) and costs about a fifth of the full test.
 # After each backend deploy (workflow_run): the sync only, no ready answers and no paid quality test.
 # Manual run with question_set=holdout: the unseen questions instead (rag_eval_holdout.json), reported but not gating.
 # Manual run: optionally ask a test question to see a cited answer.
 on:
   schedule:
-    - cron: "37 9 * * *"   # ~3:30-4:30am Chicago, after the nightly site deploy
+    - cron: "37 9 * * 1"       # Mondays: the full quality test (~3:30-4:30am Chicago, after the nightly site deploy)
+    - cron: "37 9 * * 0,2-6"   # other nights: the 30-question sample (the test step checks this exact string)
   workflow_run:
     workflows: ["Deploy tools API to Cloud Run"]   # must match deploy-backend.yml's name exactly
     types: [completed]
@@ -117,6 +120,13 @@ jobs:
         env:
           CLAUDE_KEY: ${{ startsWith(inputs.answer_model, 'claude-') && secrets.ANTHROPIC_API_KEY || '' }}
           FAST_KEY: ${{ startsWith(inputs.answer_model, 'groq:') && secrets.GROQ_API_KEY || startsWith(inputs.answer_model, 'cerebras:') && secrets.CEREBRAS_API_KEY || startsWith(inputs.answer_model, 'huggingface:') && secrets.HF_API_KEY || startsWith(inputs.answer_model, 'gemini:') && secrets.GEMINI_API_KEY || '' }}
+          # the nightly sample (not Mondays): 30 questions, no speed sample (the nightly browser check times the live chat)
+          SAMPLE: ${{ github.event.schedule == '37 9 * * 0,2-6' && '30' || '' }}
+          MODEL: ${{ inputs.answer_model }}
+          TIER: ${{ inputs.answer_tier }}
+          LIMIT: ${{ inputs.eval_limit }}
+          RETRIEVAL: ${{ inputs.answer_retrieval }}
+          QSET: ${{ inputs.question_set || 'golden' }}
         run: |
           CT="${CLAUDE_TOKEN:-}"; [ -n "$CLAUDE_KEY" ] && CT="$(printf %s "$CLAUDE_KEY" | tr -d '[:space:]')|$CLAUDE_WORKSPACE"
           [ -n "$FAST_KEY" ] && CT="$(printf %s "$FAST_KEY" | tr -d '[:space:]')"
@@ -143,7 +153,11 @@ jobs:
               echo "::warning::No vector-ready answers for the current content version; check embedding availability, cache writes and provider quotas."
             fi
           fi
-          code=$(curl -s -o ev.json -w "%{http_code}" -X POST "$API/api/admin/rag/eval" -H "x-internal-token: $TOKEN" -H "x-claude-token: $CT" -H "content-type: application/json" -d "{\"model\": \"${{ inputs.answer_model }}\", \"tier\": \"${{ inputs.answer_tier }}\", \"limit\": \"${{ inputs.eval_limit }}\", \"retrieval\": \"${{ inputs.answer_retrieval }}\", \"set\": \"${{ inputs.question_set || 'golden' }}\"}" --max-time 290)
+          offset=0; speed=""
+          if [ -n "$SAMPLE" ]; then LIMIT="$SAMPLE"; offset=$(( $(date -u +%s) / 86400 )); speed=0; fi   # the day number moves the spread
+          body=$(jq -nc --arg model "$MODEL" --arg tier "$TIER" --arg limit "$LIMIT" --arg retrieval "$RETRIEVAL" --arg set "$QSET" \
+            --arg offset "$offset" --arg speed "$speed" '{model:$model, tier:$tier, limit:$limit, retrieval:$retrieval, set:$set, offset:$offset, speed:$speed}')
+          code=$(curl -s -o ev.json -w "%{http_code}" -X POST "$API/api/admin/rag/eval" -H "x-internal-token: $TOKEN" -H "x-claude-token: $CT" -H "content-type: application/json" -d "$body" --max-time 290)
           # 429 = today's test budget is already spent (the owner's own quality test uses it): skip, do not fail the job
           [ "$code" = "429" ] && { echo "::notice title=Quality test skipped::today's test budget is used up (HTTP 429); it runs again tomorrow"; exit 0; }
           [ "$code" = "200" ] || { echo "::error::eval returned $code: $(head -c 300 ev.json)"; exit 1; }
@@ -152,15 +166,20 @@ jobs:
           d = json.load(open("ev.json"))
           m = d.get("metrics", {})
           unseen = d.get("set") == "holdout"
+          smp = d.get("sample")   # a sample of the questions (the nightly one, or a manual eval_limit)
           if unseen:   # no speed sample for these; the main score and the 98% bar are the golden set's
               print(f"::notice title=Unseen questions (holdout)::{d['passed']}/{d['total']} passed ({d['score']}%) | right page found "
                     f"{m.get('retrieval_hit_rate')}% (MRR {m.get('mrr')}) | right page cited {m.get('citation_accuracy')}% | answers correct "
                     f"{m.get('answer_accuracy')}% | facts right {m.get('factual_accuracy')}% | made-up answers {m.get('unsupported_answer_rate')}% | "
                     f"every part of multi-part questions answered {m.get('all_parts_answered')}%")
           else:
-              print(f"::notice title=Answer quality::{d['passed']}/{d['total']} passed ({d['score']}%) | right page found {m.get('retrieval_hit_rate')}% "
+              title = f"Answer quality (nightly sample {smp['spread']} of {smp['spreads']}, from {smp['of']} questions)" if smp else "Answer quality"
+              speed = (f" | search {m.get('search_ms')} ms (embed {m.get('search_embed_ms')}, database {m.get('search_db_ms')}, rerank {m.get('search_rerank_ms')})"
+                       f" | speed (one at a time): first words {m.get('first_words_ms')} ms (p95 {m.get('first_words_p95_ms')}) | full answer {m.get('avg_ms')} ms (p95 {m.get('p95_ms')})"
+                       if m.get("avg_ms") is not None else "")
+              print(f"::notice title={title}::{d['passed']}/{d['total']} passed ({d['score']}%) | right page found {m.get('retrieval_hit_rate')}% "
                 f"(MRR {m.get('mrr')}) | right page cited {m.get('citation_accuracy')}% | answers correct {m.get('answer_accuracy')}% | "
-                f"made-up answers {m.get('unsupported_answer_rate')}% | search {m.get('search_ms')} ms (embed {m.get('search_embed_ms')}, database {m.get('search_db_ms')}, rerank {m.get('search_rerank_ms')}) | speed (20 questions, one at a time): first words {m.get('first_words_ms')} ms (p95 {m.get('first_words_p95_ms')}) | full answer {m.get('avg_ms')} ms (p95 {m.get('p95_ms')})")
+                f"made-up answers {m.get('unsupported_answer_rate')}%{speed}")
           rd = d.get("ready") or {}
           if rd:
               print(f"::notice title=Ready answers (what visitors get)::{rd.get('correct')}/{rd.get('checked')} correct "
@@ -175,8 +194,10 @@ jobs:
               if not r.get("ok"):
                   why = r.get("why") or "failed"
                   print(f"::warning title=Failed question ({r.get('tag') or 'other'})::{r['q']} | {why} | sources {r.get('sources')} | {r.get('answer','')[:200]}")
-          if not unseen and d["score"] < 98:   # unseen questions are a measurement, not a gate
-              raise SystemExit(f"::error::answer quality below 98%: {d['score']}%")
+          # unseen questions are a measurement, not a gate. The full test needs 98%; a sample fails on a second miss
+          # (one can be the odd question the full test misses too)
+          if not unseen and ((d["total"] - d["passed"]) > 1 if smp else d["score"] < 98):
+              raise SystemExit(f"::error::answer quality below the bar: {d['passed']}/{d['total']} passed ({d['score']}%)")
           PY
       - name: Test question
         if: inputs.question != ''

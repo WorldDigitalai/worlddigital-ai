@@ -222,3 +222,14 @@ test('embedding comparison table: variants, significance and list-price costs', 
   const none = await (await kbPage('N', ed, st, {}, [], [])).text();
   assert.ok(!none.includes('Embedding comparison'));
 });
+
+test('unseen questions: score line apart from the main test, and a run button', async () => {
+  const eval_holdout = { total: 45, passed: 40, score: 89, at: '2026-12-12T10:00:00Z', metrics: { retrieval_hit_rate: 93, factual_accuracy: 95, all_parts_answered: 71 } };
+  const h = await (await kbPage('N', ed, { ...st, eval_holdout }, {}, [], [])).text();
+  assert.match(h, /Unseen questions \(never used for tuning\): <b>40\/45<\/b> passed \(89%\) · right page found 93% · facts right 95% · every part of multi-part questions answered 71%/);
+  assert.match(h, /id="evalh">Run unseen questions</);
+  assert.match(h, /runEval\(\{set:'holdout'\},'Unseen questions: '\)/);
+  assert.match(h, /runEval\(\{\},''\)/);
+  const none = await (await kbPage('N', ed, st, {}, [], [])).text();
+  assert.ok(!none.includes('never used for tuning'));
+});

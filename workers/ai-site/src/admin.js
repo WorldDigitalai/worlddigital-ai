@@ -365,7 +365,12 @@ ${removed ? `<details style="margin-top:8px"><summary>Pages removed in the last 
     stat('Right page cited', pc(em.citation_accuracy)), stat('Answer correct', pc(em.answer_accuracy)),
     stat('Facts right', pc(em.factual_accuracy), 'no made-up price or figure, right yes or no'), stat('Sentences backed by the page they cite', pc(em.claim_support), `${pc(em.claims_cited)} of sentences cite a page`),
     stat('Made-up answers', pc(em.unsupported_answer_rate), 'to questions the site does not cover'), stat('First words shown', ms(em.first_words_ms), `slowest 5%: ${ms(em.first_words_p95_ms)}`), stat('Full answer written', ms(em.avg_ms), `slowest 5%: ${ms(em.p95_ms)}`)]) : '<p class="muted">Not run yet.</p>'}
-<p style="margin-top:12px"><button type="button" class="btn" id="evalb">Run quality test</button> <span id="emsg" class="muted"></span></p><div id="evout"></div>${(() => {
+${(() => {
+    const h = st.eval_holdout || {}; const hm = h.metrics || {};
+    if (!h.total) return '';
+    return `<p class="muted" style="margin-top:10px">Unseen questions (never used for tuning): <b>${n(h.passed)}/${n(h.total)}</b> passed (${h.score}%) · right page found ${pc(hm.retrieval_hit_rate)} · facts right ${pc(hm.factual_accuracy)}${hm.all_parts_answered != null ? ` · every part of multi-part questions answered ${pc(hm.all_parts_answered)}` : ''} · ${esc(fmt(h.at))}</p>`;
+  })()}
+<p style="margin-top:12px"><button type="button" class="btn" id="evalb">Run quality test</button> <button type="button" class="btn ghost" id="evalh">Run unseen questions</button> <span id="emsg" class="muted"></span></p><div id="evout"></div>${(() => {
     const cmp = st.compare || {}; const vs = cmp.variants || [];
     if (!vs.length) return '';
     const usd = (v) => (v == null ? '–' : `$${Number(v) < 0.01 ? Number(v).toPrecision(2) : Number(v).toFixed(2)}`);
@@ -454,7 +459,8 @@ $('full').onclick=function(){if(confirm('Re-read and re-embed every page? It tak
 document.querySelectorAll('.provsw').forEach(function(b){b.onclick=function(){var on=b.getAttribute('aria-checked')!=='true';var msg={archive:'Turn archiving off? Every archived answer goes back into live search.',live:'Turn live AI answers off? Visitors will only get ready and approved answers.'};if(!on&&!confirm(msg[b.dataset.prov]||('Turn '+b.dataset.prov+' off? The site will stop calling it.')))return;b.disabled=true;post('/blog-admin/kb/providers',{provider:b.dataset.prov,on:on}).then(function(x){b.disabled=false;if(!x.ok){$('provmsg').textContent=err(x,'Could not change it.');return}(x.j.providers||[]).forEach(function(p){var e=document.querySelector('[data-prov="'+p.id+'"]');if(e){e.setAttribute('aria-checked',p.on);e.textContent=p.on?'ON':'OFF';e.style.background=p.on?'#12805C':'#8A97A8'}});$('provmsg').textContent='Saved.'})}});
 if($('capsave'))$('capsave').onclick=function(){var caps={},zero=[];document.querySelectorAll('[data-cap]').forEach(function(i){if(i.value===''||Number(i.value)===Number(i.dataset.orig))return;caps[i.dataset.cap]=Number(i.value);if(Number(i.value)===0&&i.dataset.cap!=='claude')zero.push(i.dataset.cap)});if(!Object.keys(caps).length){$('provmsg').textContent='Nothing changed.';return}if(zero.some(function(p){return p==='cerebras'||p==='openai'})){$('provmsg').textContent='Use the OFF switch to disable Cerebras or OpenAI; their spending caps must be greater than zero.';return}if(zero.length&&!confirm('A cap of $0 stops Groq trials. Save anyway?'))return;post('/blog-admin/kb/providers',{action:'caps',caps:caps}).then(function(x){if(!x.ok){$('provmsg').textContent=err(x,'Could not save the caps.');return}$('provmsg').textContent='Caps saved.';setTimeout(function(){location.reload()},700)})};
 document.querySelectorAll('.ordb').forEach(function(b){b.onclick=function(){var ids=[].map.call(document.querySelectorAll('[data-ord-row]'),function(r){return r.dataset.ordRow});var i=ids.indexOf(b.dataset.ord),k=i+Number(b.dataset.dir);if(k<0||k>=ids.length)return;var t=ids[i];ids[i]=ids[k];ids[k]=t;post('/blog-admin/kb/providers',{action:'order',order:ids}).then(function(x){if(!x.ok){$('provmsg').textContent=err(x,'Could not change the order.');return}location.reload()})}});
-$('evalb').onclick=function(){$('emsg').textContent='Testing answers… one to two minutes.';post('/blog-admin/kb/eval',{}).then(function(x){if(!x.ok){$('emsg').textContent=err(x,'Test failed.');return}$('emsg').textContent=x.j.passed+'/'+x.j.total+' passed ('+x.j.score+'%).';var o=$('evout');o.textContent='';(x.j.results||[]).filter(function(r){return !r.ok}).forEach(function(r){o.appendChild(el('div','✗ '+r.q+(r.why?' ('+r.why+')':r.missing&&r.missing.length?' (missing: '+r.missing.join(', ')+')':!r.source_ok?' (expected page not cited)':' (expected page not found)'),'font-size:14px;color:#B42318;margin-top:4px'))});setTimeout(function(){location.reload()},4000)})};
+function runEval(body,label){$('emsg').textContent='Testing answers… one to two minutes.';post('/blog-admin/kb/eval',body).then(function(x){if(!x.ok){$('emsg').textContent=err(x,'Test failed.');return}$('emsg').textContent=label+x.j.passed+'/'+x.j.total+' passed ('+x.j.score+'%).';var o=$('evout');o.textContent='';(x.j.results||[]).filter(function(r){return !r.ok}).forEach(function(r){o.appendChild(el('div','✗ '+r.q+(r.why?' ('+r.why+')':r.missing&&r.missing.length?' (missing: '+r.missing.join(', ')+')':!r.source_ok?' (expected page not cited)':' (expected page not found)'),'font-size:14px;color:#B42318;margin-top:4px'))});setTimeout(function(){location.reload()},4000)})}
+$('evalb').onclick=function(){runEval({},'')};$('evalh').onclick=function(){runEval({set:'holdout'},'Unseen questions: ')};
 function showAnswer(x){var o=$('aout');o.textContent='';$('askb').disabled=false;if(!x.ok){$('amsg').textContent=err(x,'Could not answer.');return}$('amsg').textContent=x.j.covered===false?'Not covered by the knowledge base.':'';
 o.appendChild(el('p',x.j.answer,'margin-top:12px;font-size:16.5px;line-height:1.6'));if(x.j.undocumented)o.appendChild(el('p','Not documented: '+x.j.undocumented,'font-size:14px;color:#92400E'));
 o.appendChild(el('div','Search: '+(x.j.method||'–')+(x.j.ms!=null?' · '+(x.j.ms/1000).toFixed(1)+' s':''),'font-size:13px;color:#4A5B70'));
@@ -779,7 +785,7 @@ export async function handleAdmin(req, env, url, store, ctx, { pingNow, prod }) 
     const call = {
       index: () => backend(env, 'POST', '/api/admin/rag/index', { source: 'ai', full: b.full === true, run: typeof b.run === 'string' ? b.run.slice(0, 40) : null,
         batch: Math.max(1, Math.min(Number(b.batch) || 15, 40)), trigger: 'admin' }, 280000),
-      eval: () => backend(env, 'POST', '/api/admin/rag/eval', {}, 280000),
+      eval: () => backend(env, 'POST', '/api/admin/rag/eval', b.set === 'holdout' ? { set: 'holdout' } : {}, 280000),
       providers: () => backend(env, 'POST', '/api/admin/rag/providers', { action: ['caps', 'order'].includes(b.action) ? b.action : 'switch', provider: String(b.provider || '').slice(0, 20), on: b.on === true,
         caps: b.caps && typeof b.caps === 'object' ? Object.fromEntries(['cerebras', 'openai', 'groq', 'huggingface', 'gemini', 'claude'].filter((k) => k in b.caps).map((k) => [k, Number(b.caps[k])])) : {},
         order: Array.isArray(b.order) ? b.order.slice(0, 3).map((x) => String(x).slice(0, 20)) : [] }, 20000),
@@ -796,7 +802,7 @@ export async function handleAdmin(req, env, url, store, ctx, { pingNow, prod }) 
     const r = await call();
     const quiet = kb[1] === 'ask' || (kb[1] === 'index' && b.run) || (['tenants', 'internal'].includes(kb[1]) && ['ask', 'list', 'docs'].includes(b.action)) || (kb[1] === 'insights' && !['correct', 'uncorrect', 'ready-remove'].includes(b.action));
     if (!quiet) {
-      await store.log(ed.email, `kb_${kb[1]}${b.action ? '_' + b.action : ''}${b.full ? '_full' : ''}`, JSON.stringify({ tenant: b.tenant, name: b.name || b.title, status: r.status }).slice(0, 300));
+      await store.log(ed.email, `kb_${kb[1]}${b.action ? '_' + b.action : ''}${b.full ? '_full' : ''}${b.set === 'holdout' ? '_holdout' : ''}`, JSON.stringify({ tenant: b.tenant, name: b.name || b.title, status: r.status }).slice(0, 300));
     }
     return json(r.ok ? r.data : { error: r.data.error || 'Knowledge base request failed.' }, r.ok ? 200 : (r.status || 500));
   }

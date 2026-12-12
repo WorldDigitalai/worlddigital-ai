@@ -204,10 +204,14 @@ QUESTION_TTL = timedelta(days=180)
 EVAL_WORKERS = int(os.environ.get("RAG_EVAL_WORKERS") or 6)
 SPEED_SAMPLE = int(os.environ.get("RAG_EVAL_SPEED_SAMPLE") or 20)
 EVAL_FILE = pathlib.Path(__file__).with_name("rag_eval.json")
-# Question sets for the embedding benchmark: golden = the quality test's questions; holdout = questions kept out of
-# all tuning (see rag_eval_holdout.json); multilingual = golden questions with translations
+# Question sets for the embedding benchmark: golden = the quality test's questions; holdout = unseen questions kept
+# out of all tuning; multilingual = golden questions with translations.
+# The holdout questions (rag_eval_holdout.json) are never prepared as ready answers, never suggested to visitors and
+# never run on a schedule: run them on demand to see whether a change helps beyond the questions it was tuned on. Don't
+# change prompts or search to fix one holdout question; move it to rag_eval.json and write a new unseen one instead.
 COMPARE_SETS = {"golden": EVAL_FILE, "holdout": EVAL_FILE.with_name("rag_eval_holdout.json"),
                 "multilingual": EVAL_FILE.with_name("rag_eval_multilingual.json")}
+EVAL_SETS = ("golden", "holdout")   # sets the answer-quality test can run (multilingual is for the search benchmark)
 MAX_ERRORS = 50
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
@@ -2686,13 +2690,22 @@ class Rag:
 
     # answer-quality tests ------------------------------------------------------
     def evaluate(self, model: str | None = None, tier: str | None = None, limit: int | None = None,
-                 retrieval: str | None = None, claude_key: str | None = None, save: bool = False) -> dict:
+                 retrieval: str | None = None, claude_key: str | None = None, save: bool = False,
+                 which: str = "golden") -> dict:
         """Golden questions. Per question: expected page retrieved (and at which rank), expected page cited,
         expected words in the answer, and for questions we have no answer to, that the assistant says so.
         Facts are checked too: an answer fails if it has a price, percentage or duration that none of its sources
         has, a phrase the case forbids, or the wrong yes/no ("yes_no"); and each sentence is checked against the page
-        it cites (answer_facts)."""
-        cases = json.loads(EVAL_FILE.read_text())
+        it cites (answer_facts). A multi-part question ("urls_all": one list of right pages per part) also needs a
+        page for every part found and cited.
+        which="holdout" runs the unseen questions instead (rag_eval_holdout.json): no speed sample or ready-answer
+        check, and the result is kept apart from the main score."""
+        if which not in EVAL_SETS:
+            raise ApiError("bad set", 400, f"Question set must be one of: {', '.join(EVAL_SETS)}")
+        f = EVAL_FILE if which == "golden" else COMPARE_SETS[which]
+        if not f.exists():
+            raise ApiError("no set", 400, f"The {which} question set isn't there yet ({f.name}).")
+        cases = json.loads(f.read_text())
         if limit:  # quick check (e.g. a slow model): an even spread of question types
             step = max(1, len(cases) // limit)
             cases = cases[::step][:limit]
@@ -2705,7 +2718,7 @@ class Rag:
                                f"this test needs {len(cases)}). Run it again tomorrow, or a quick test with fewer questions.")
         results, lat, first, search_lat, stage = [], [], [], [], {}
         pos = neg = passed = hit = with_exp = cited_ok = answered_ok = unsupported = 0
-        facts_ok = made_up = covered_pos = 0
+        facts_ok = made_up = covered_pos = multi = multi_ok = 0
         claims = {"sentences": 0, "cited": 0, "supported": 0, "unsupported": 0}
         rr_sum = 0.0
         def ask(c):
@@ -2750,7 +2763,8 @@ class Rag:
                                 "answer": a["answer"][:300], "ms": ms})
                 continue
             pos += 1
-            exp = c.get("urls") or ([c["source"]] if c.get("source") else [])
+            groups = c.get("urls_all") or []   # multi-part question: a right page for each part
+            exp = c.get("urls") or [u for g in groups for u in g] or ([c["source"]] if c.get("source") else [])
             ranked = [p["url"] for p in a.get("passages", [])]
             rank = next((i + 1 for i, u in enumerate(ranked) if any(e in u for e in exp)), None) if exp else None
             if exp:
@@ -2759,6 +2773,12 @@ class Rag:
                 rr_sum += 1 / rank if rank else 0
             cited = not exp or any(e in u for u in urls for e in exp)
             cited_ok += cited
+            parts_found = sum(any(e in u for u in ranked for e in g) for g in groups)
+            parts_cited = sum(any(e in u for u in urls for e in g) for g in groups)
+            parts_ok = parts_found == parts_cited == len(groups)
+            if groups:
+                multi += 1
+                multi_ok += parts_ok
             # an expected word may list alternatives: "meta|facebook" passes on either
             low = a["answer"].lower()
             miss = [w for w in c.get("expect", []) if not any(x.strip().lower() in low for x in w.split("|"))]
@@ -2776,20 +2796,23 @@ class Rag:
             fa = a.get("facts") or {}
             for k in claims:
                 claims[k] += int(fa.get(k) or 0)
-            ok = answered and cited and (not exp or rank is not None) and factual
+            ok = answered and cited and (not exp or rank is not None) and factual and parts_ok
             passed += ok
             why = ("" if ok else "answer missing: " + ", ".join(miss) if miss else "said the site does not cover it" if not a.get("covered", True)
                    else "made-up figure: " + ", ".join(bad_figs) if bad_figs else "says what it must not: " + ", ".join(banned) if banned
                    else f'says {"yes" if c["yes_no"] == "no" else "no"}, the site says {c["yes_no"]}' if wrong_yn
-                   else "right page not found" if exp and rank is None else "right page not cited" if not cited else "")
+                   else "right page not found" if exp and rank is None else "right page not cited" if not cited
+                   else f"pages found for {parts_found} of {len(groups)} parts" if parts_found < len(groups)
+                   else f"pages cited for {parts_cited} of {len(groups)} parts" if not parts_ok else "")
             results.append({"q": c["q"], "ok": ok, "tag": c.get("tag", ""), "why": why, "missing": miss, "rank": rank, "source_ok": cited,
-                            "factual": factual, **({"made_up": bad_figs} if bad_figs else {}), **({"weak_claims": fa["weak"]} if fa.get("weak") else {}),
+                            "factual": factual, **({"made_up": bad_figs} if bad_figs else {}),
+                            **({"parts": len(groups), "parts_found": parts_found, "parts_cited": parts_cited} if groups else {}), **({"weak_claims": fa["weak"]} if fa.get("weak") else {}),
                             "answer": a["answer"][:300], "sources": urls[:3], "ms": ms})
         # Speed is measured separately, one question at a time (answers in parallel are slower and would mislead):
         # a fixed sample of the first SPEED_SAMPLE non-trick questions, asked fresh.
         lat, first, search_lat, stage = [], [], [], {}
         self._local.tier, self._local.retrieval, self._local.claude_key = tier, retrieval, claude_key
-        for c in [c for c in cases if not c.get("negative")][:SPEED_SAMPLE]:
+        for c in [c for c in cases if not c.get("negative")][:SPEED_SAMPLE] if which == "golden" else []:
             t0 = time.monotonic()
             try:
                 a = self.answer(c["q"], sources=c.get("sources") or ["ai"], fresh=True, model=model)
@@ -2813,6 +2836,8 @@ class Rag:
                   "metrics": {"retrieval_hit_rate": pct(hit, with_exp), "mrr": round(rr_sum / with_exp, 2) if with_exp else None,
                               "citation_accuracy": pct(cited_ok, pos), "answer_accuracy": pct(answered_ok, pos),
                               "unsupported_answer_rate": pct(unsupported, neg),
+                              # multi-part questions: a page for every part found and cited
+                              "all_parts_answered": pct(multi_ok, multi),
                               # the facts in answered questions: no made-up figure, no forbidden phrase, the right yes/no
                               "factual_accuracy": pct(facts_ok, pos), "made_up_figure_rate": pct(made_up, covered_pos),
                               # sentence level: share that cite a page, cited ones that page backs, ones no source backs
@@ -2825,11 +2850,12 @@ class Rag:
                               "search_ms": round(sum(search_lat) / len(search_lat)) if search_lat else None,
                               **{f"search_{k}": round(sum(v) / len(v)) for k, v in stage.items() if v},
                               "first_words_p95_ms": first[min(len(first) - 1, int(len(first) * 0.95))] if first else None},
-                  "results": results, "at": now()}
-        if not limit and not model and not tier and not retrieval:
+                  "results": results, "set": which, "at": now()}
+        if which == "golden" and not limit and not model and not tier and not retrieval:
             report["ready"] = self._ready_check(cases)
         if not model or save:  # a trial of another answer model does not replace the live site's score in the admin; the default test model (RAG_EVAL_MODEL) does
-            self.meta.replace_one({"_id": "eval"}, {"_id": "eval", **report}, upsert=True)
+            key = "eval" if which == "golden" else f"eval_{which}"   # the unseen questions' score is kept apart
+            self.meta.replace_one({"_id": key}, {"_id": key, **report}, upsert=True)
         return {**report, "at": _iso(report["at"])}
 
     # side-by-side embedding test ------------------------------------------------
@@ -3141,5 +3167,7 @@ class Rag:
             "compare": {k: _iso(v) for k, v in (self.meta.find_one({"_id": "compare"}) or {}).items() if k in ("variants", "questions", "at", "set", "cost", "languages", "by_language")},
             "search_indexes": self.ensure_indexes(),
             "eval": {k: _iso(v) for k, v in ev.items() if k in ("total", "passed", "score", "at", "metrics")},
+            "eval_holdout": {k: _iso(v) for k, v in (self.meta.find_one({"_id": "eval_holdout"}, {"_id": 0, "results": 0}) or {}).items()
+                             if k in ("total", "passed", "score", "at", "metrics", "by_tag")},
             "questions_30d": self.questions.count_documents({"at": {"$gte": now() - timedelta(days=30)}}),
         }

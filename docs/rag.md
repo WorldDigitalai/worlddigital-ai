@@ -326,6 +326,26 @@ assistant must say it doesn't know. Reported metrics:
   These catch a claim that is in no source. They don't catch a subtle change of meaning, so they are reported, not
   used to pass or fail a question. Each result lists up to 3 weakly backed sentences (`weak_claims`).
 - **Latency:** average and p95 per answer.
+- **Multi-part questions:** a case with `urls_all` (one list of right pages per part) passes only when a page for
+  every part is retrieved and cited; `all_parts_answered` is the share that did.
+
+### Unseen questions (`backend/app/rag_eval_holdout.json`)
+
+Prompts and search were tuned on the main questions, so their score flatters. The holdout set is 45 questions
+nobody tuned on: 30 about pages the main set hardly tests (most blog guides and comparisons, the policies) or facts
+it doesn't ask about (refunds, price-change notice, tax, Spanish, contract length), 7 multi-part questions and 8 new
+trick questions. Each expected word and right page was checked against the indexed page text on 12 Dec 2026.
+
+- **Run it on demand:** the admin's "Run unseen questions" button, the API (`POST /api/admin/rag/eval` with
+  `{"set": "holdout"}`) or the knowledge base workflow with `question_set: holdout`. It never runs on a schedule.
+  It writes about 45 answers, a third of the main test's cost, with no speed sample and no ready-answer check.
+- **Scored apart:** saved as `eval_holdout`, shown on its own line in the admin. It never replaces the main score
+  and never fails the workflow: it's a measurement, not a gate.
+- **Kept unseen:** the questions are never prepared as ready answers or suggested to visitors (those read only
+  `rag_eval.json`), and a test checks that no unseen question is in the main set. Don't change prompts or search to
+  fix one unseen question: move it to `rag_eval.json` and write a new one from the live pages instead.
+- **What to compare:** run both sets before and after a change. A change that lifts the main score but not the
+  unseen one is fitted to the main questions.
 
 ## Security
 

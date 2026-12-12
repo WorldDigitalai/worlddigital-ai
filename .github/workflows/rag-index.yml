@@ -2,6 +2,7 @@ name: Knowledge base (RAG) index
 # Nightly: re-reads every worlddigital.ai page, re-embeds only what changed, removes deleted pages.
 # The chat assistant (AI Ahmad) and the blog draft writer answer from this index.
 # Then runs the answer-quality test (backend/app/rag_eval.json) and reports the score.
+# Manual run with question_set=holdout: the unseen questions instead (rag_eval_holdout.json), reported but not gating.
 # Manual run: optionally ask a test question to see a cited answer.
 on:
   schedule:
@@ -31,6 +32,11 @@ on:
       answer_tier:
         description: "Optional: OpenAI service tier for the quality test, e.g. priority (does not change the site)"
         default: ""
+      question_set:
+        description: "Quality test questions: golden (the main test) or holdout (unseen questions, never used for tuning)"
+        type: choice
+        options: [golden, holdout]
+        default: golden
 concurrency:
   group: worlddigital-rag-index
   cancel-in-progress: false
@@ -112,7 +118,7 @@ jobs:
           CT="${CLAUDE_TOKEN:-}"; [ -n "$CLAUDE_KEY" ] && CT="$(printf %s "$CLAUDE_KEY" | tr -d '[:space:]')|$CLAUDE_WORKSPACE"
           [ -n "$FAST_KEY" ] && CT="$(printf %s "$FAST_KEY" | tr -d '[:space:]')"
           # prepare ready answers first (own request: it can take a couple of minutes after content changes)
-          if [ -z "${{ inputs.answer_model }}${{ inputs.answer_tier }}${{ inputs.eval_limit }}${{ inputs.answer_retrieval }}" ]; then
+          if [ -z "${{ inputs.answer_model }}${{ inputs.answer_tier }}${{ inputs.eval_limit }}${{ inputs.answer_retrieval }}${{ inputs.question_set == 'holdout' && 'holdout' || '' }}" ]; then
             # 1. the AI model writes likely visitor questions for new or changed pages; 2. a ready answer is prepared for each
             for i in 1 2 3 4; do
               qc=$(curl -s -o pq.json -w "%{http_code}" -X POST "$API/api/admin/rag/warm" -H "x-internal-token: $TOKEN" -H "content-type: application/json" -d '{"action":"questions"}' --max-time 290)
@@ -134,7 +140,7 @@ jobs:
               echo "::warning::No vector-ready answers for the current content version; check embedding availability, cache writes and provider quotas."
             fi
           fi
-          code=$(curl -s -o ev.json -w "%{http_code}" -X POST "$API/api/admin/rag/eval" -H "x-internal-token: $TOKEN" -H "x-claude-token: $CT" -H "content-type: application/json" -d "{\"model\": \"${{ inputs.answer_model }}\", \"tier\": \"${{ inputs.answer_tier }}\", \"limit\": \"${{ inputs.eval_limit }}\", \"retrieval\": \"${{ inputs.answer_retrieval }}\"}" --max-time 290)
+          code=$(curl -s -o ev.json -w "%{http_code}" -X POST "$API/api/admin/rag/eval" -H "x-internal-token: $TOKEN" -H "x-claude-token: $CT" -H "content-type: application/json" -d "{\"model\": \"${{ inputs.answer_model }}\", \"tier\": \"${{ inputs.answer_tier }}\", \"limit\": \"${{ inputs.eval_limit }}\", \"retrieval\": \"${{ inputs.answer_retrieval }}\", \"set\": \"${{ inputs.question_set || 'golden' }}\"}" --max-time 290)
           # 429 = today's test budget is already spent (the owner's own quality test uses it): skip, do not fail the job
           [ "$code" = "429" ] && { echo "::notice title=Quality test skipped::today's test budget is used up (HTTP 429); it runs again tomorrow"; exit 0; }
           [ "$code" = "200" ] || { echo "::error::eval returned $code: $(head -c 300 ev.json)"; exit 1; }
@@ -142,7 +148,14 @@ jobs:
           import json
           d = json.load(open("ev.json"))
           m = d.get("metrics", {})
-          print(f"::notice title=Answer quality::{d['passed']}/{d['total']} passed ({d['score']}%) | right page found {m.get('retrieval_hit_rate')}% "
+          unseen = d.get("set") == "holdout"
+          if unseen:   # no speed sample for these; the main score and the 98% bar are the golden set's
+              print(f"::notice title=Unseen questions (holdout)::{d['passed']}/{d['total']} passed ({d['score']}%) | right page found "
+                    f"{m.get('retrieval_hit_rate')}% (MRR {m.get('mrr')}) | right page cited {m.get('citation_accuracy')}% | answers correct "
+                    f"{m.get('answer_accuracy')}% | facts right {m.get('factual_accuracy')}% | made-up answers {m.get('unsupported_answer_rate')}% | "
+                    f"every part of multi-part questions answered {m.get('all_parts_answered')}%")
+          else:
+              print(f"::notice title=Answer quality::{d['passed']}/{d['total']} passed ({d['score']}%) | right page found {m.get('retrieval_hit_rate')}% "
                 f"(MRR {m.get('mrr')}) | right page cited {m.get('citation_accuracy')}% | answers correct {m.get('answer_accuracy')}% | "
                 f"made-up answers {m.get('unsupported_answer_rate')}% | search {m.get('search_ms')} ms (embed {m.get('search_embed_ms')}, database {m.get('search_db_ms')}, rerank {m.get('search_rerank_ms')}) | speed (20 questions, one at a time): first words {m.get('first_words_ms')} ms (p95 {m.get('first_words_p95_ms')}) | full answer {m.get('avg_ms')} ms (p95 {m.get('p95_ms')})")
           rd = d.get("ready") or {}
@@ -159,7 +172,7 @@ jobs:
               if not r.get("ok"):
                   why = r.get("why") or "failed"
                   print(f"::warning title=Failed question ({r.get('tag') or 'other'})::{r['q']} | {why} | sources {r.get('sources')} | {r.get('answer','')[:200]}")
-          if d["score"] < 98:
+          if not unseen and d["score"] < 98:   # unseen questions are a measurement, not a gate
               raise SystemExit(f"::error::answer quality below 98%: {d['score']}%")
           PY
       - name: Test question

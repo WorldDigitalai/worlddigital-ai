@@ -3,6 +3,7 @@ Sites, customer sites, OpenAI and Atlas are mocked."""
 import hashlib
 import json
 import math
+import re
 import time
 
 import httpx
@@ -453,6 +454,56 @@ def test_evaluation_checks_the_facts(env, monkeypatch, tmp_path):
     m = r["metrics"]
     assert m["answer_accuracy"] == 100 and m["factual_accuracy"] == 25 and m["made_up_figure_rate"] == 25
     assert m["claims_cited"] == 100 and m["claim_support"] is not None and m["unsupported_claims"] is not None
+
+
+def test_unseen_questions_scored_apart_with_every_part_checked(env, monkeypatch, tmp_path):
+    c, _ = env
+    f = tmp_path / "holdout.json"
+    f.write_text(json.dumps([
+        {"q": "both parts found and cited", "expect": ["9.99"], "urls_all": [["/tools"], ["ehr-emr"]], "tag": "multi"},
+        {"q": "second part not found", "expect": [], "urls_all": [["/tools"], ["ehr-emr"]], "tag": "multi"},
+        {"q": "second part not cited", "expect": [], "urls_all": [["/tools"], ["ehr-emr"]], "tag": "multi"},
+        {"q": "Do you sell boats?", "negative": True, "tag": "trick"}]))
+    T, E = "https://worlddigital.ai/tools", "https://worlddigital.ai/ehr-emr-integration"
+    found = {"both parts found and cited": ([T, E], [T, E]), "second part not found": ([T], [T]), "second part not cited": ([T, E], [T])}
+    asked = []
+
+    def answer(self, q, k=None, sources=None, **kw):
+        asked.append(q)
+        if q not in found:
+            return {"answer": "The site doesn't say.", "sources": [], "passages": [], "covered": False}
+        passages, cited = found[q]
+        return {"answer": "All 10 keywords cost $9.99 [1], and we build Epic integrations [2].", "covered": True,
+                "sources": [{"url": u} for u in cited], "passages": [{"url": u} for u in passages], "facts": {}}
+    monkeypatch.setattr(rag_mod.Rag, "answer", answer)
+    monkeypatch.setitem(rag_mod.COMPARE_SETS, "holdout", f)
+    monkeypatch.setattr(rag_mod, "EVAL_WORKERS", 1)
+    assert c.post("/api/admin/rag/eval", headers=H, json={"set": "nope"}).status_code == 400
+    r = c.post("/api/admin/rag/eval", headers=H, json={"set": "holdout"}).json()
+    why = {x["q"]: x["why"] for x in r["results"]}
+    assert r["set"] == "holdout" and r["passed"] == 2 and r["total"] == 4, r["results"]
+    assert why["both parts found and cited"] == "" and why["Do you sell boats?"] == ""
+    assert why["second part not found"] == "pages found for 1 of 2 parts"
+    assert why["second part not cited"] == "pages cited for 1 of 2 parts"
+    m = r["metrics"]
+    assert m["all_parts_answered"] == 33 and m["retrieval_hit_rate"] == 100 and m["unsupported_answer_rate"] == 0
+    assert len(asked) == 4 and m["avg_ms"] is None and "ready" not in r   # no speed sample or ready check for unseen questions
+    st = c.get("/api/admin/rag", headers=H).json()
+    assert st["eval_holdout"]["score"] == 50 and st["eval_holdout"]["by_tag"]["multi"] == {"passed": 1, "total": 3}
+    assert not st["eval"]   # the main score is untouched
+
+
+def test_unseen_questions_stay_apart_from_the_main_set():
+    norm = lambda t: " ".join(re.findall(r"[a-z0-9$.]+", t.lower()))  # noqa: E731
+    golden = json.loads(rag_mod.EVAL_FILE.read_text())
+    hold = json.loads(rag_mod.COMPARE_SETS["holdout"].read_text())
+    assert len(hold) >= 40 and not {norm(c["q"]) for c in hold} & {norm(c["q"]) for c in golden}
+    for c in hold:
+        pats = c.get("urls") or [u for g in c.get("urls_all") or [] for u in g]
+        assert c.get("negative") or pats, c["q"]                     # every answerable question names its right pages
+        assert "/" not in pats and all(len(u) > 3 for u in pats), c["q"]   # a bare "/" would match every page
+        assert set(c) <= {"q", "expect", "urls", "urls_all", "yes_no", "forbid", "negative", "tag"}, c["q"]
+    assert sum(1 for c in hold if c.get("urls_all")) >= 5 and sum(1 for c in hold if c.get("negative")) >= 5
 
 
 def test_sentence_checks_and_yes_no():

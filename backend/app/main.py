@@ -627,7 +627,8 @@ async def rag_ask(request: Request):
 
 @app.post("/api/admin/rag/eval", dependencies=[Depends(guard)])
 async def rag_eval(request: Request):
-    """Runs the quality test. {"model": "..."} tries another answer model (allow-listed) without changing the site."""
+    """Runs the quality test. {"model": "..."} tries another answer model (allow-listed) without changing the site.
+    {"set": "holdout"} runs the unseen questions instead of the main ones (scored apart, see docs/rag.md)."""
     b = await body_of(request) if (await request.body()).strip() else {}
     asked = str(b.get("model") or "").strip()
     default_model = (os.environ.get("RAG_EVAL_MODEL") or "").strip()
@@ -642,8 +643,9 @@ async def rag_eval(request: Request):
     retrieval = str(b.get("retrieval") or "").strip() or None
     if retrieval and retrieval not in ("text", "hybrid"):
         raise ApiError("retrieval not allowed", 400, "Retrieval must be text or hybrid.")
+    which = str(b.get("set") or "golden")[:20]
     return json_ok(await run_in_threadpool(_rag_call, lambda: rag().evaluate(model, tier, limit, retrieval,
-                                                                                         request.headers.get("x-claude-token") or None, save)))
+                                                                                         request.headers.get("x-claude-token") or None, save, which)))
 
 
 EVAL_MODELS = ("groq:openai/gpt-oss-120b", "groq:qwen/qwen3.8-27b", "cerebras:gpt-oss-120b", "cerebras:qwen-3.8-27b",

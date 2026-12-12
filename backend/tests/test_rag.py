@@ -687,7 +687,8 @@ def test_embedding_benchmark_in_batches_and_cleanup(env, monkeypatch, tmp_path):
     d = post({"run": d["run"]})
     assert d["finished"] and d["questions"] == 2 and d["embedded"] > 0 and d["set"] == "golden"
     v = {r["id"]: r for r in d["variants"]}
-    assert list(v) == ["main_h", "main_hr", "main_a", "main_d", "main_v", "alt_h", "alt_hr", "alt_v", "text"]
+    assert list(v) == ["main_h", "main_hr", "main_a", "main_d", "main_t", "main_v", "alt_h", "alt_hr", "alt_v", "text"]
+    assert v["main_t"]["translated_pct"] == 0 and v["main_t"]["hit_rate"] == 100   # English questions: nothing to translate
     assert v["main_d"]["split_pct"] == 0 and v["main_d"]["hit_rate"] == 100   # single questions: nothing to split
     assert v["main_a"]["reranked_pct"] == 100 and "reranked_pct" not in v["main_h"]   # no hybrid index here: never sure
     assert "(answers and site search now)" in v["main_h"]["variant"] and v["alt_h"]["model"] == "@cf/baai/bge-m3"   # test env: defaults
@@ -834,6 +835,69 @@ def test_multi_part_question_gets_passages_for_every_part(env, monkeypatch):
     seen.clear()
     c.post("/api/admin/rag/ask", headers=H, json={"q": "How much is the content pack? Do you work in Arabic?"})
     assert len(seen) == 3
+
+
+@pytest.mark.parametrize("q,foreign", [
+    ("How much does keyword research cost?", False), ("u do google ads for local shops?", False), ("wat is GEO", False),
+    ("What is SEO para empresas?", False), ("Which OS do you support?", False), ("sem", False), ("Is the price per month?", False),
+    ("¿Cuánto cuesta la investigación de palabras clave?", True), ("Combien coûte la recherche de mots-clés ?", True),
+    ("precio SEO local", True), ("كم تكلفة البحث عن الكلمات المفتاحية؟", True), ("کیا آپ اردو میں مارکیٹنگ کرتے ہیں؟", True),
+    ("क्या आप हिंदी में काम करते हैं?", True), ("Café SEO", True)])
+def test_foreign_question(q, foreign):
+    assert rag_mod.foreign_question(q) is foreign
+
+
+def test_other_languages_searched_in_english(env, monkeypatch):
+    c, _ = env
+    c.post("/api/admin/rag/index", headers=H, json={})
+    monkeypatch.setattr(rag_mod, "ANSWER_MODEL", "cerebras:qwen-3.8-27b")
+    monkeypatch.setattr(rag_mod, "ANSWER_FALLBACKS", ["claude-haiku-5-5"])
+    monkeypatch.setattr(rag_mod, "FAST_BUDGET_USD", {"cerebras": 5.0, "groq": 0.0})
+    monkeypatch.setattr(rag_mod.Rag, "_EN", {})
+    calls = []
+
+    def fast(s, **kw):
+        calls.append(kw)
+        return iter(['"How much is keyword research?"'] if kw.get("feature") == "rag.translate" else ["COVERED: yes\nFrom Qwen [1]."])
+    monkeypatch.setattr(rag_mod.services, "fast_stream", fast)
+    rg = rag_mod.Rag(main.settings(), db())
+    seen = []
+    real_search = rag_mod.Rag.search
+    monkeypatch.setattr(rag_mod.Rag, "search", lambda self, q, *a, **kw: seen.append((q, kw.get("query_vector"))) or real_search(self, q, *a, **kw))
+    es = "¿Cuánto cuesta la investigación de palabras clave?"
+    hits = rg.search_parts(es, 12, ["ai"], translate=True, query_vector=[0.0] * rag_mod.DIMS)
+    assert seen == [("How much is keyword research?", None)]   # searched in English, with that text's own embedding
+    assert calls[0]["feature"] == "rag.translate" and calls[0]["user"] == es and calls[0]["max_tokens"] == 150
+    assert rg._local.timing["translated"] == 1 and any(h["url"].endswith("/tools") for h in hits)
+    # remembered: no second call; English questions never call the model
+    rg.search_parts(es, 12, ["ai"], translate=True)
+    rg.search_parts("How much is keyword research?", 12, ["ai"], translate=True)
+    assert len(calls) == 1 and "translated" not in rg._local.timing
+
+    def down(s, **kw):
+        raise httpx.ReadTimeout("stalled")
+        yield ""
+    # the fast model down: Claude next; both down: the visitor's own words
+    monkeypatch.setattr(rag_mod.services, "fast_stream", down)
+    monkeypatch.setattr(rag_mod.services, "claude_stream", lambda s, **kw: iter(["How much is the content pack?"]))
+    assert rg.english_query("Combien coûte le pack de contenu ?") == "How much is the content pack?"
+    monkeypatch.setattr(rag_mod.services, "claude_stream", down)
+    fr = "Combien coûte la recherche de mots-clés ?"
+    assert rg.english_query(fr) == fr
+    # off by default; written answers and site search use it when switched on
+    seen.clear()
+    rg.search_parts("precio SEO local", 12, ["ai"])
+    assert seen[0][0] == "precio SEO local"
+    monkeypatch.setattr(rag_mod.services, "fast_stream", fast)
+    monkeypatch.setattr(rag_mod, "TRANSLATE", True)
+    seen.clear()
+    c.post("/api/admin/rag/ask", headers=H, json={"q": "¿Cuánto cuesta la investigación de palabras clave? Gracias"})
+    assert seen and seen[0][0] == "How much is keyword research?"
+    seen.clear()
+    d = c.post("/api/rag/site-search", headers={**H, "cf-connecting-ip": "203.0.113.8"},
+               json={"query": "¿Cuánto cuesta la investigación de palabras clave? Hola"}).json()
+    assert seen and seen[0][0] == "How much is keyword research?" and d["query"].startswith("¿Cuánto")
+    assert any(r["url"].endswith("/tools") for r in d["results"])
 
 
 def test_benchmark_math():

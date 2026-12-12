@@ -128,6 +128,26 @@ about both.
   the main and six-language sets. A page for every part was among the six passages for 6 of the 7, up from 5. So
   the deploy sets `RAG_DECOMPOSE=1`. Seven questions is a small sample: watch "all parts found" in later runs.
 
+## Questions in other languages (on since 2026-12-12)
+
+`RAG_TRANSLATE=1` searches a question in another language in English (`Rag.english_query`), for written answers
+(`search_parts`) and site search. The answer is still written from the visitor's own words.
+
+- **Why:** the pages are in English. Keyword search only matches the words a language shares with them, and the
+  OpenAI embedding found the right page for only 54% of the Hindi and 65% of the Urdu questions (six-language set,
+  2026-12-12), against 100% in English.
+- **Which questions** (`foreign_question`, rules only): mostly letters outside the Latin alphabet (Arabic, Urdu,
+  Hindi, Chinese, ...), a Spanish ¿ or ¡, more common words of Spanish, French, German, Portuguese or Italian than
+  of English, or accented letters and no English word. Anything else is searched as written, so English questions
+  never wait for a translation, and a mixed one ("What is SEO para empresas?") stays as it is.
+- **Translation:** one short call (150 tokens at most) to `RAG_TRANSLATE_MODEL`, or else the answer model and then
+  its fallbacks, under their spending caps and admin switches. Never OpenAI: its daily allowance is kept for
+  answers. Remembered per instance (500 questions). If every model fails, the visitor's own words are searched.
+- **Measured** by the benchmark variant "other languages searched in English" (what answers use with
+  `RAG_TRANSLATE=1`, with multi-part questions split): the share of questions it translated, and a time that
+  includes the translation and the English text's embedding. A slow model is dropped after the usual stall time
+  (`RAG_FAST_STALL_S`), so a translation never holds an answer up for long.
+
 ## Embedding benchmark (OpenAI against BGE-M3)
 
 `Rag.compare` measures retrieval only (no answers are written), so it costs embeddings and reranking alone: well
@@ -138,9 +158,11 @@ under a cent for the golden set at list prices.
   scored per language).
 - **What is scored:** the six passages an answer would read: 12 found, at most 2 per page (`per_page`), first 6.
   For each question, the rank of the first passage from a right page (any listed page counts).
-- **Nine variants** (`COMPARE_VARIANTS`): each model with hybrid search (meaning plus keywords, what answers use
-  now), hybrid plus the reranker, and meaning only; the current model with "rerank when unsure" and with multi-part
-  questions split; and keywords only as a baseline without embeddings.
+- **Ten variants** (`COMPARE_VARIANTS`): each model with hybrid search (meaning plus keywords), hybrid plus the
+  reranker, and meaning only; the current model with "rerank when unsure", with multi-part questions split, and with
+  other languages searched in English; and keywords only as a baseline without embeddings. The labels say which
+  variant written answers and site search use now, and "better/worse" compares with what answers use
+  (`COMPARE_BASE`).
 - **Multi-part questions** (`urls_all` in a question set: a list of page groups, one per part) are also scored on
   whether a page for every part is among the six passages ("all parts found").
 - **Measures per variant:**
@@ -149,7 +171,7 @@ under a cent for the golden set at list prices.
   - On-topic passages: share of the six passages that come from a right page.
   - Speed: median and slowest-5% time per question (query embedding, database search and reranking). Every query is
     embedded fresh for each model, never from memory, so both models are timed the same way.
-  - Against answers now: questions where the right page ranks higher or lower than with today's search, with an
+  - Against what answers use now: questions where the right page ranks higher or lower than with today's search, with an
     exact sign test (`p`). Below 0.05, the difference is unlikely to be luck. With about 100 questions, a few
     questions either way is noise.
 - **Cost:** list prices per million input tokens (OpenAI's for `text-embedding-3-small`; Cloudflare's for BGE-M3
@@ -179,6 +201,11 @@ effect, not a harder question.
   AI's daily free allowance.
 - **Translations** were written by AI and haven't been checked by native speakers. The team works in Arabic and
   Urdu, so those lines are worth a look.
+- **Results (2026-12-12), right page first / among the six passages:** OpenAI hybrid: English 85% / 100%, Spanish
+  77% / 100%, French 65% / 100%, Arabic 73% / 92%, Hindi 46% / 54%, Urdu 31% / 65%. BGE-M3 hybrid: 81% / 96%,
+  73% / 96%, 62% / 100%, 81% / 100%, 69% / 100%, 65% / 85%. BGE-M3 is far better in Hindi and Urdu but slightly
+  worse in English, and on the 141 English main and unseen questions it was no better (10 better, 13 worse), so
+  the live model stays OpenAI.
 
 ## Answer speed
 
@@ -199,7 +226,8 @@ effect, not a harder question.
   worker (`src/search.js`). Search pages are `noindex`.
 - The worker calls `POST /api/rag/site-search`: hybrid search over public pages (`ai` source only, never private or
   customer knowledge), one result per page with a highlighted snippet. No reranker since 2026-12-12 (`RAG_RERANK=0`,
-  see Adaptive reranking). Results are cached at the edge for an hour.
+  see Adaptive reranking). A question in another language is searched in English (see Questions in other
+  languages); a multi-part one is not split. Results are cached at the edge for an hour.
 - AI search is capped per IP (`RAG_SEARCH_DAILY_LIMIT`, 100) and in total (`RAG_SEARCH_DAILY_TOTAL`, 5000) per day.
   Past the cap, or if embeddings fail, search uses exact-word matching (no AI cost). If the backend is down, the
   worker matches page titles and descriptions itself.
@@ -403,6 +431,7 @@ trick questions. Each expected word and right page was checked against the index
 | `RAG_RERANK` | off (production: `0`, see Adaptive reranking) | `1` = rerank site search results with Workers AI (`bge-reranker-base`); `auto` = only when unsure |
 | `RAG_RERANK_ANSWERS` | off | The same for the passages written answers read |
 | `RAG_ADAPTIVE_SURE`, `RAG_ADAPTIVE_WIDE` | `0.9`, `20` | `auto` reranking: agreement below which it reranks; candidates it reranks |
+| `RAG_TRANSLATE`, `RAG_TRANSLATE_MODEL` | off (production: `1`), answer model | `1` = questions in other languages are searched in English (see Questions in other languages) |
 | `RAG_DECOMPOSE` | off (production: `1`) | `1` = written answers also search each part of a multi-part question |
 | `RAG_COMPARE_MODEL` | `@cf/baai/bge-m3` | Model for the side-by-side test |
 | `GEMINI_API_KEY`, `GEMINI_BUDGET_USD`, `GEMINI_PRICE_IN` / `_OUT` | –, `0`, `1.50` / `7.50` | Gemini trials (see Google Gemini below) and web research |
@@ -472,7 +501,9 @@ trick questions. Each expected word and right page was checked against the index
 The quality test can run with a Claude model writing the answers (search and ranking are unchanged): run "Knowledge base (RAG) index"
 with `answer_model: claude-haiku-5-5`. The workflow uses the `ANTHROPIC_API_KEY` GitHub secret if the owner has added one; otherwise it tries a short-lived token through the GitHub → Anthropic identity link
 and passes it to the test only. A trial does not change the site or replace the score shown in the admin.
-Live answers (site search and the public answer API) are written by `claude-haiku-5-5` (`RAG_ANSWER_MODEL`, set in deploy-backend.yml with the `ANTHROPIC_API_KEY` secret); thinking is off. If Claude fails before writing anything, the answer is written by the OpenAI model instead. Chat and blog tools use OpenAI.
+Live answers (site search and the public answer API) are written by `RAG_ANSWER_MODEL`, then its fallbacks (see
+"Answer model chain (live)" below); Claude (`claude-haiku-5-5`, thinking off) is one of those fallbacks. Chat and blog
+tools use OpenAI.
 
 ## Questions written per page (more instant answers)
 

@@ -73,6 +73,9 @@ jobs:
             # written answers also search each part of a multi-part question (split 6 of 7 such unseen questions,
             # no single questions; every part's page found for 6 of 7, up from 5)
             RAG_DECOMPOSE=1
+            # questions in other languages are searched in English (pages are English; Hindi and Urdu questions found
+            # their page 54% and 65% of the time, English 100%). Only those questions; the answer keeps their language.
+            RAG_TRANSLATE=1
             MCP_PUBLIC_URL=https://worlddigital-ai-api-250920469327.us-central1.run.app
             RAG_ANSWER_MODEL=cerebras:qwen-3.8-27b
             RAG_ANSWER_RETRIEVAL=hybrid

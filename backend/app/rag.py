@@ -68,6 +68,11 @@ ADAPT_SURE = float(os.environ.get("RAG_ADAPTIVE_SURE", "0.9") or 0.9)
 ADAPT_WIDE = int(os.environ.get("RAG_ADAPTIVE_WIDE", "20") or 20)
 # 1 = search each part of a multi-part question too (split_question) and give every part passages; off until measured
 DECOMPOSE = os.environ.get("RAG_DECOMPOSE", "") == "1"
+# 1 = questions in other languages (foreign_question) are searched in English: keyword search only matches words a
+# language shares with the English pages, and the OpenAI embedding finds Hindi and Urdu questions' pages far less
+# often (benchmark 2026-12-12). One short call to the answer model; the answer is still written from the visitor's words.
+TRANSLATE = os.environ.get("RAG_TRANSLATE", "") == "1"
+TRANSLATE_MODEL = os.environ.get("RAG_TRANSLATE_MODEL", "")   # default: the answer model, then its fallbacks (never OpenAI)
 FIX_MODEL = os.environ.get("RAG_FIX_MODEL", "claude-haiku-5-5")   # admin Fix Grammar button only; visitor answers are not affected
 _SW_CACHE: list = [None]   # (time, settings), shared by every Rag object on this server
 _FAILS: dict = {}           # provider -> failures in a row on this server
@@ -190,11 +195,16 @@ def _now(answers: bool, site: bool) -> str:
     return f" ({' and '.join(users)} now)" if users else ""
 
 
-COMPARE_VARIANTS = [("main_h", f"{_M} · hybrid" + _now(_ANS_RR is False and not DECOMPOSE, RERANK is False), "main", "hybrid", False),
+COMPARE_VARIANTS = [("main_h", f"{_M} · hybrid" + _now(_ANS_RR is False and not DECOMPOSE and not TRANSLATE, RERANK is False and not TRANSLATE),
+                     "main", "hybrid", False),
                     ("main_hr", f"{_M} · hybrid + rerank" + _now(_ANS_RR is True, RERANK is True), "main", "hybrid", True),
                     ("main_a", f"{_M} · hybrid, rerank when unsure" + _now(_ANS_RR == "auto", RERANK == "auto"), "main", "hybrid", "auto"),
-                    ("main_d", f"{_M} · hybrid, multi-part questions split" + _now(_ANS_RR is False and DECOMPOSE, False),
+                    ("main_d", f"{_M} · hybrid, multi-part questions split" + _now(_ANS_RR is False and DECOMPOSE and not TRANSLATE, False),
                      "main", "parts", False),
+                    # what answers use with RAG_TRANSLATE=1 (and multi-part questions split): other languages searched in English
+                    ("main_t", f"{_M} · hybrid, other languages searched in English" + _now(_ANS_RR is False and TRANSLATE,
+                                                                                           RERANK is False and TRANSLATE),
+                     "main", "english", False),
                     ("main_v", f"{_M} · meaning only", "main", "vector", False),
                     ("alt_h", f"{_A} · hybrid", "alt", "hybrid", False),
                     ("alt_hr", f"{_A} · hybrid + rerank", "alt", "hybrid", True),
@@ -543,6 +553,39 @@ def split_question(q: str, most: int = 3) -> list[str]:
             x = f"{x.rstrip('?؟')} ({' '.join(extra)})" if extra else x
         out.append(x)
     return out
+
+
+# Common words that tell English from the other languages visitors write in (Spanish, French, German, Portuguese,
+# Italian). Words that are also English ("a", "no", "son", "per", "die", "was", "comment") are left out.
+_EN_HINT = frozenset("""the a an is are am was were be been being do does did you your yours we our us i me my it its this that
+these those what which who whom whose when where why how can could would should will shall may might must have has had of to in
+on for with from at by about as and or but not yes if than then there here any some all more most much many get make use need want
+like just also only please they them their he she his her can't don't i'm it's what's""".split())
+_FOREIGN_HINT = frozenset("""de del la el los las que qué por para con una unos unas es está están como cómo cuánto cuanto cuesta
+tienen tiene hacen hace ustedes usted puedo pueden mis su sus también trabajan ofrecen ofrece necesito quiero dónde donde cuál cual
+precio servicios empresa negocio hola gracias le les des du un une et est sont vous votre vos nous notre nos je mon ma mes pour avec
+dans sur pas qui quoi quel quelle quels quelles combien coûte coute faites proposez pouvez peut travaillez entreprise aussi très ou
+où bonjour merci der das ist sind sie ihr wir ich mein und oder nicht mit für von zu auf wie wer wo warum kann können kostet bieten
+você vocês seu sua não em os da dos das quanto custa fazem oferecem trabalham olá obrigado il lo gli di della che chi costa fate
+offrite lavorate siete sono ciao grazie""".split())
+
+
+def foreign_question(q: str) -> bool:
+    """True when a question is most likely not in English: mostly letters outside the Latin alphabet (Arabic, Urdu,
+    Hindi, Chinese, ...), Spanish question or exclamation marks, more common words of another language than of
+    English, or accented letters and no English word at all. A question taken for English is searched as it is, so
+    a short or mixed one ("What is SEO para empresas?") costs nothing extra."""
+    letters = [ch for ch in str(q or "") if ch.isalpha()]
+    if not letters:
+        return False
+    if sum(1 for ch in letters if ch < "\u0250") / len(letters) < 0.7:   # Basic Latin to Latin Extended-B
+        return True
+    if "¿" in q or "¡" in q:
+        return True
+    words = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", q.lower())
+    en = sum(1 for w in words if w in _EN_HINT)
+    foreign = sum(1 for w in words if w in _FOREIGN_HINT)
+    return foreign > en or (en == 0 and any(ord(ch) > 127 for ch in letters))
 
 
 def merge_turns(lists: list[list[dict]], n: int) -> list[dict]:
@@ -1736,16 +1779,74 @@ class Rag:
                 Rag._QVEC.pop(next(iter(Rag._QVEC)))
         return [Rag._QVEC[key] for key in keys]
 
-    def search_parts(self, question: str, k: int = 6, sources=None, *, decompose: bool | None = None, **kw) -> list[dict]:
-        """search(), but a multi-part question (split_question) is also searched part by part, with one embedding
-        call for the parts, and the lists are merged in turns (whole question, part 1, part 2, ...) so every part gets
-        passages. Only with RAG_DECOMPOSE=1 (or decompose=True); if the parts can't be searched, the whole question's
+    _EN: "dict[str, str]" = {}   # recent questions searched in English (per instance), newest last
+    TRANSLATE_PROMPT = ("Translate the website visitor's question into English, for searching the website. Keep names, brands, "
+                        "product names, numbers, prices and units as they are. If it is already in English, repeat it unchanged. "
+                        "Reply with the English question only: no quotes, notes or answer.")
+
+    def english_query(self, question: str, fresh: bool = False) -> str:
+        """The question in English for searching, when it looks like another language (foreign_question): one short
+        call to the answer model (RAG_TRANSLATE_MODEL, else the answer model and its fallbacks; never OpenAI, whose
+        daily allowance is kept for answers), remembered per instance. Any failure keeps the question as it is."""
+        q = " ".join(str(question or "").split())[:500]
+        if not foreign_question(q):
+            return q
+        key = q.lower()
+        if not fresh and key in Rag._EN:
+            Rag._EN[key] = Rag._EN.pop(key)
+            return Rag._EN[key]
+        models = [TRANSLATE_MODEL] if TRANSLATE_MODEL else [m for m in [ANSWER_MODEL, *ANSWER_FALLBACKS] if m]
+        out = ""
+        for m in models:
+            if self._is_openai(m) or m.startswith("@cf/") or not self._provider_on(m):
+                continue
+            try:
+                if m.split(":")[0] in services.FAST_PROVIDERS:
+                    stream = self._reserved_provider_stream(self._fast_provider(m), lambda m=m: services.fast_stream(
+                        self.s, system=self.TRANSLATE_PROMPT, user=q, model=m, max_tokens=150, feature="rag.translate",
+                        on_usage=self._fast_spend, timeout=httpx.Timeout(4, connect=1.5, read=FAST_STALL_S)),
+                        system=self.TRANSLATE_PROMPT, user=q, max_tokens=150, model=m)
+                elif m.startswith("claude-"):
+                    stream = self._reserved_provider_stream("claude", lambda m=m: services.claude_stream(
+                        self.s, system=self.TRANSLATE_PROMPT, user=q, model=m, max_tokens=150, timeout=4,
+                        feature="rag.translate", on_usage=self._claude_spend), system=self.TRANSLATE_PROMPT, user=q, max_tokens=150)
+                else:
+                    continue
+                out = "".join(stream).strip()
+            except Exception as e:  # noqa: BLE001  down, slow or at its cap: the next model, else the visitor's own words
+                log.info("translation with %s failed (%s)", m, type(e).__name__)
+                continue
+            if out:
+                break
+        out = " ".join(out.strip().strip('"\'“”‘’').split())[:500]
+        if not out:
+            self._metric("translate_error", 0)
+            return q
+        Rag._EN[key] = out
+        while len(Rag._EN) > 500:
+            Rag._EN.pop(next(iter(Rag._EN)))
+        return out
+
+    def search_parts(self, question: str, k: int = 6, sources=None, *, decompose: bool | None = None,
+                     translate: bool | None = None, **kw) -> list[dict]:
+        """search(), but a question in another language is searched in English (RAG_TRANSLATE=1 or translate=True,
+        see english_query), and a multi-part question (split_question) is also searched part by part, with one
+        embedding call for the parts, and the lists are merged in turns (whole question, part 1, part 2, ...) so every
+        part gets passages (RAG_DECOMPOSE=1 or decompose=True). If the parts can't be searched, the whole question's
         passages stand."""
-        parts = split_question(question) if (DECOMPOSE if decompose is None else decompose) else []
-        first = self.search(question, k, sources, **kw)
+        t_tr = time.monotonic()
+        query = self.english_query(question, bool(kw.get("fresh"))) if (TRANSLATE if translate is None else translate) else question
+        moved = query != " ".join(str(question or "").split())[:500] and query != question
+        extra = {"translated": 1, "translate_ms": _ms(t_tr)} if moved else {}
+        if moved:
+            kw.pop("query_vector", None)   # the embedding of the visitor's own words doesn't fit the English search
+        parts = split_question(query) if (DECOMPOSE if decompose is None else decompose) else []
+        first = self.search(query, k, sources, **kw)
+        timing = {**dict(getattr(self._local, "timing", None) or {}), **extra}
+        self._local.timing = timing
         if not parts:
             return first
-        timing, t0 = dict(getattr(self._local, "timing", None) or {}), time.monotonic()
+        t0 = time.monotonic()
         try:
             vecs = self._query_vectors(parts, ALT_MODEL if kw.get("variant") == "alt" else EMBED_MODEL, bool(kw.get("fresh")))
             lists = [first] + [self.search(p, k, sources, **{**kw, "query_vector": v, "record": False}) for p, v in zip(parts, vecs)]
@@ -1803,20 +1904,21 @@ class Rag:
         t0 = time.monotonic()
         query = " ".join(str(query or "").split())[:200]
         hits = []
+        look = self.english_query(query) if TRANSLATE and semantic else query   # other languages: searched in English
         if semantic:
             try:
-                hits = self.search(query, 12, ["ai"])
+                hits = self.search(look, 12, ["ai"])
             except ApiError as e:
                 log.info("site search: AI search unavailable (%s), keyword only", e)
         if not hits:
-            hits = self.keyword_search(query, 20, ["ai"])
+            hits = self.keyword_search(look, 20, ["ai"])
         pages, seen = [], set()
         for h in hits:
             if h["url"] in seen or not h["url"].startswith(SITE) or h.get("content_type") == "llms":  # pages only
                 continue
             seen.add(h["url"])
             pages.append({"url": h["url"], "title": h["title"], "section": h.get("section") or "",
-                          "content_type": h.get("content_type") or "", "snippet": snippet(h["text"], query)})
+                          "content_type": h.get("content_type") or "", "snippet": snippet(h["text"], look)})
             if len(pages) >= limit:
                 break
         self._metric("site_search", _ms(t0))
@@ -2944,9 +3046,9 @@ class Rag:
             try:
                 if mode == "text":
                     wide = self.text_search(q, COMPARE_WIDE, srcs)
-                elif mode == "parts":
-                    wide = self.search_parts(q, COMPARE_WIDE, srcs, decompose=True, variant=key, rerank_hits=rr, query_vector=vec[key],
-                                             fresh=True, record=False)
+                elif mode in ("parts", "english"):
+                    wide = self.search_parts(q, COMPARE_WIDE, srcs, decompose=True, translate=mode == "english", variant=key,
+                                             rerank_hits=rr, query_vector=vec[key], fresh=True, record=False)
                 else:
                     wide = self.search(q, COMPARE_WIDE, srcs, variant=key, mode=mode, rerank_hits=rr, query_vector=vec[key], record=False)
             except Exception as e:  # noqa: BLE001  one failed variant is counted, not fatal
@@ -2959,15 +3061,18 @@ class Rag:
             groups = c.get("groups") or []
             out[vid] = {"rank": next((i + 1 for i, m in enumerate(match) if m), None),
                         "on": round(sum(match) / len(hits), 3) if hits else 0.0,
-                        "db": int(tm.get("db_ms") or 0) + int(tm.get("parts_ms") or 0), "rr": int(tm.get("rerank_ms") or 0) if rr else 0,
+                        # a question searched in English also waits for its translation and that text's embedding
+                        "db": int(tm.get("db_ms") or 0) + int(tm.get("parts_ms") or 0) + int(tm.get("translate_ms") or 0)
+                        + (int(tm.get("embed_ms") or 0) if tm.get("translated") else 0),
+                        "rr": int(tm.get("rerank_ms") or 0) if rr else 0, "tr": bool(tm.get("translated")),
                         "all": all(any(any(e in h["url"] for e in g) for h in hits) for g in groups) if groups else None,
-                        "split": int(tm.get("parts") or 0) if mode == "parts" else 0,
+                        "split": int(tm.get("parts") or 0) if mode in ("parts", "english") else 0,
                         "ag": tm.get("agree"), "reranked": bool(wide) and "+rerank" in str(wide[0].get("method"))}
         return {"q": q, "lang": c["lang"], "emb": emb, "v": out, "groups": len(c.get("groups") or [])}
 
     def compare(self, run: str | None = None, which: str = "golden", budget_s: float = 200, wait_s: int = 30) -> dict:
         """Embedding benchmark: the current model (OpenAI) against ALT_MODEL (BGE-M3 on Workers AI), on a question set
-        with known answer pages. Nine variants (COMPARE_VARIANTS): each model with hybrid search (what answers use),
+        with known answer pages. Ten variants (COMPARE_VARIANTS): each model with hybrid search (what answers use),
         hybrid plus the reranker and meaning only, the current model reranking only when unsure or splitting multi-part
         questions, and keywords only as a baseline. It scores the passages an answer
         would read, so it changes nothing the website uses (a separate embedding field and index).
@@ -3032,8 +3137,10 @@ class Rag:
                    "rerank_ms": q50([x["rr"] for x in ok]) if rr else 0, "median_ms": q50(tot), "p95_ms": _pctl(tot, 95)}
             if rr == "auto":
                 row["reranked_pct"] = round(100 * sum(1 for x in ok if x.get("reranked")) / len(ok)) if ok else None
-            if mode == "parts":
+            if mode in ("parts", "english"):
                 row["split_pct"] = round(100 * sum(1 for x in ok if x.get("split")) / len(ok)) if ok else None
+            if mode == "english":
+                row["translated_pct"] = round(100 * sum(1 for x in ok if x.get("tr")) / len(ok)) if ok else None
             multi = [x.get("all") for r, x in zip(res, recs) if r.get("groups")]
             if multi:   # questions with several parts, each needing its own page: all of them among the six passages
                 row["all_parts"] = round(100 * sum(1 for a in multi if a) / len(multi))

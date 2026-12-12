@@ -177,19 +177,30 @@ OVERLAP = OVERLAP_TOKENS * 4
 INDEX_NAME = "rag_vector"
 ALT_INDEX = "rag_vector_alt"   # second embedding (ALT_MODEL) for the side-by-side test only
 # Embedding benchmark (Rag.compare): id, label, model (main = EMBED_MODEL, alt = ALT_MODEL, None = no embedding),
-# search mode and reranker. main_h is what written answers use today.
+# search mode and reranker. The labels say which variant written answers and site search use now; the one answers
+# use (COMPARE_BASE) is the baseline for "better/worse".
 _SHORT = {"text-embedding-3-small": "OpenAI small", "text-embedding-3-large": "OpenAI large", "@cf/baai/bge-m3": "BGE-M3"}
 _M, _A = _SHORT.get(EMBED_MODEL, EMBED_MODEL), _SHORT.get(ALT_MODEL, ALT_MODEL)
-COMPARE_VARIANTS = [("main_h", f"{_M} · hybrid" + (" (answers now)" if ANSWER_RETRIEVAL == "hybrid" and not RERANK_ANSWERS else ""),
-                     "main", "hybrid", False),
-                    ("main_hr", f"{_M} · hybrid + rerank", "main", "hybrid", True),
-                    ("main_a", f"{_M} · hybrid, rerank when unsure", "main", "hybrid", "auto"),
-                    ("main_d", f"{_M} · hybrid, multi-part questions split", "main", "parts", False),
+_ANS_RR = RERANK_ANSWERS if ANSWER_RETRIEVAL == "hybrid" else None   # None: answers use another search mode
+
+
+def _now(answers: bool, site: bool) -> str:
+    """ (answers now)", " (site search now)", " (answers and site search now)" or ""."""
+    users = [w for w, on in (("answers", answers), ("site search", site)) if on]
+    return f" ({' and '.join(users)} now)" if users else ""
+
+
+COMPARE_VARIANTS = [("main_h", f"{_M} · hybrid" + _now(_ANS_RR is False and not DECOMPOSE, RERANK is False), "main", "hybrid", False),
+                    ("main_hr", f"{_M} · hybrid + rerank" + _now(_ANS_RR is True, RERANK is True), "main", "hybrid", True),
+                    ("main_a", f"{_M} · hybrid, rerank when unsure" + _now(_ANS_RR == "auto", RERANK == "auto"), "main", "hybrid", "auto"),
+                    ("main_d", f"{_M} · hybrid, multi-part questions split" + _now(_ANS_RR is False and DECOMPOSE, False),
+                     "main", "parts", False),
                     ("main_v", f"{_M} · meaning only", "main", "vector", False),
                     ("alt_h", f"{_A} · hybrid", "alt", "hybrid", False),
                     ("alt_hr", f"{_A} · hybrid + rerank", "alt", "hybrid", True),
                     ("alt_v", f"{_A} · meaning only", "alt", "vector", False),
                     ("text", "Keywords only", None, "text", False)]
+COMPARE_BASE = next((vid for vid, label, *_ in COMPARE_VARIANTS if "(answers" in label), "main_h")   # what answers use now
 COMPARE_WIDE = 12   # passages found per question, as for written answers, before the 2-per-page cap
 # Cloudflare Workers AI list prices, $ per million input tokens (pricing page, updated 2026-12-09)
 WORKERS_AI_PRICES = {"@cf/baai/bge-m3": 0.012, "@cf/baai/bge-reranker-base": 0.003}
@@ -3002,7 +3013,7 @@ class Rag:
         n = len(res)
         pct = lambda x: round(100 * x / n) if n else None  # noqa: E731
         q50 = lambda xs: _pctl(xs, 50)  # noqa: E731
-        live = {r["q"] + "|" + r["lang"]: (r["v"].get("main_h") or {}).get("rank") for r in res}
+        live = {r["q"] + "|" + r["lang"]: (r["v"].get(COMPARE_BASE) or {}).get("rank") for r in res}
         rows = []
         for vid, label, key, mode, rr in COMPARE_VARIANTS:
             recs = [r["v"].get(vid) for r in res]
@@ -3026,7 +3037,7 @@ class Rag:
             multi = [x.get("all") for r, x in zip(res, recs) if r.get("groups")]
             if multi:   # questions with several parts, each needing its own page: all of them among the six passages
                 row["all_parts"] = round(100 * sum(1 for a in multi if a) / len(multi))
-            if vid != "main_h":
+            if vid != COMPARE_BASE:
                 better = worse = 0
                 for r, x in zip(res, recs):
                     a, b = live.get(r["q"] + "|" + r["lang"]) or 99, (x or {}).get("rank") or 99
@@ -3043,7 +3054,7 @@ class Rag:
                                      "hit_rate": round(100 * sum(1 for r in sub if (r["v"].get(vid) or {}).get("rank")) / len(sub)),
                                      "mrr": round(sum(1 / r["v"][vid]["rank"] for r in sub if (r["v"].get(vid) or {}).get("rank")) / len(sub), 3)}
                                for vid, *_ in COMPARE_VARIANTS}
-        return {"set": st.get("set"), "questions": n, "languages": langs, "embedded": st.get("embedded", 0), "variants": rows,
+        return {"set": st.get("set"), "questions": n, "languages": langs, "embedded": st.get("embedded", 0), "base": COMPARE_BASE, "variants": rows,
                 "by_language": by_lang, "cost": self._bench_cost(st, res), "adaptive": _adaptive_curve(res),
                 "per_question": [{"q": r["q"], "lang": r["lang"], "ranks": {vid: (r["v"].get(vid) or {}).get("rank") for vid, *_ in COMPARE_VARIANTS}}
                                  for r in res], "at": now()}

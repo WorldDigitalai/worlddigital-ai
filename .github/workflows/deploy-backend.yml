@@ -1,4 +1,6 @@
-name: Deploy tools API (Python + MongoDB → Cloud Run)
+name: Deploy tools API to Cloud Run
+# Keep this name plain text: the index sync (rag-index.yml) and feature tests (e2e-ai.yml) start after this
+# workflow by matching it exactly, and the earlier name (with an arrow) never matched, so they never ran.
 on:
   push:
     branches: [main]
@@ -65,7 +67,12 @@ jobs:
             MONGODB_DB=worlddigital_ai
             PUBLIC_ORIGIN=https://worlddigital.ai
             PREVIEW_DAILY_LIMIT=6
-            RAG_RERANK=1
+            # site search: no reranker (benchmark 2026-12-12: it moved the right page down more often than up,
+            # in English and other languages, and added ~0.3 s). Set to 0, not removed: deploys merge settings.
+            RAG_RERANK=0
+            # written answers also search each part of a multi-part question (split 6 of 7 such unseen questions,
+            # no single questions; every part's page found for 6 of 7, up from 5)
+            RAG_DECOMPOSE=1
             MCP_PUBLIC_URL=https://worlddigital-ai-api-250920469327.us-central1.run.app
             RAG_ANSWER_MODEL=cerebras:qwen-3.8-27b
             RAG_ANSWER_RETRIEVAL=hybrid

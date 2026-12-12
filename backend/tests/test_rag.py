@@ -657,6 +657,19 @@ def test_reranker_reorders_and_is_optional(env, monkeypatch):
     assert hits and not hits[0]["method"].endswith("+rerank")
 
 
+def test_benchmark_baseline_is_what_answers_use(env, monkeypatch):
+    assert rag_mod._now(True, True) == " (answers and site search now)" and rag_mod._now(False, True) == " (site search now)"
+    assert rag_mod._now(True, False) == " (answers now)" and rag_mod._now(False, False) == ""
+    monkeypatch.setattr(rag_mod, "COMPARE_BASE", "main_d")   # multi-part splitting on: answers use main_d
+    rec = lambda k: {"rank": k, "on": 0.5, "db": 10, "rr": 0}  # noqa: E731
+    res = [{"q": "a", "lang": "en", "emb": {"main": 100, "alt": 90}, "groups": 0,
+            "v": {vid: rec(2 if vid == "main_d" else 1) for vid, *_ in rag_mod.COMPARE_VARIANTS}}]
+    d = rag_mod.Rag(main.settings(), db())._bench_report({"results": res, "set": "golden", "cases": []})
+    v = {r["id"]: r for r in d["variants"]}
+    assert d["base"] == "main_d" and "better" not in v["main_d"]
+    assert (v["main_h"]["better"], v["main_h"]["worse"]) == (1, 0)
+
+
 def test_embedding_benchmark_in_batches_and_cleanup(env, monkeypatch, tmp_path):
     c, w = env
     c.post("/api/admin/rag/index", headers=H, json={})
@@ -677,7 +690,8 @@ def test_embedding_benchmark_in_batches_and_cleanup(env, monkeypatch, tmp_path):
     assert list(v) == ["main_h", "main_hr", "main_a", "main_d", "main_v", "alt_h", "alt_hr", "alt_v", "text"]
     assert v["main_d"]["split_pct"] == 0 and v["main_d"]["hit_rate"] == 100   # single questions: nothing to split
     assert v["main_a"]["reranked_pct"] == 100 and "reranked_pct" not in v["main_h"]   # no hybrid index here: never sure
-    assert "(answers now)" in v["main_h"]["variant"] and v["alt_h"]["model"] == "@cf/baai/bge-m3"
+    assert "(answers and site search now)" in v["main_h"]["variant"] and v["alt_h"]["model"] == "@cf/baai/bge-m3"   # test env: defaults
+    assert d["base"] == "main_h" and "now)" not in v["main_d"]["variant"]
     for k in ("main_h", "main_v", "alt_h", "alt_v"):
         assert v[k]["hit_rate"] == 100 and v[k]["errors"] == 0 and v[k]["mrr"] > 0 and 0 < v[k]["ndcg"] <= 1, k
     assert v["text"]["errors"] == 2   # no keyword index in the test database: counted as misses, not a crash

@@ -78,7 +78,7 @@ worlddigital.us is deliberately not indexed.
   `rag_vector_alt`. Nothing the website uses changes, and `{"action": "cleanup"}` removes the test data. See
   "Embedding benchmark" below.
 
-## Adaptive reranking (off until measured)
+## Adaptive reranking (measured: left off)
 
 `RAG_RERANK=auto` (site search) or `RAG_RERANK_ANSWERS=auto` (written answers) runs the reranker only when hybrid
 search is unsure, so most questions skip its ~0.6 s.
@@ -98,8 +98,14 @@ search is unsure, so most questions skip its ~0.6 s.
   (`adaptive` in the report, printed by the workflow), to choose `RAG_ADAPTIVE_SURE` before switching it on. The
   reranker (`bge-reranker-base`) is trained on English and Chinese, so check the multilingual set before using
   `auto` for answers in other languages.
+- **Measured 2026-12-12 (all three sets):** reranking every search moved the right page down more often than up:
+  in English (main and unseen sets) 13 questions better and 16 worse; in the six-language set 17 better and 27
+  worse, with the right page first 55% of the time instead of 63%. It also added about 0.3 s per search. "Rerank
+  when unsure" at 0.9 reranked 0–3% of English questions (no change) and about half of the other languages' (no
+  clear gain, about 0.2 s slower). So site search stopped reranking (`RAG_RERANK=0` in the deploy) and written
+  answers still don't rerank.
 
-## Multi-part questions (off until measured)
+## Multi-part questions (on since 2026-12-12)
 
 `RAG_DECOMPOSE=1` makes written answers search each part of a multi-part question as well as the whole question
 (`Rag.search_parts`), so a question like "How much is the content pack? Do you work in Arabic?" gets passages
@@ -118,6 +124,9 @@ about both.
 - **Cost:** one extra embedding call and one database search per part, only for questions that split.
 - **Measured first:** the embedding benchmark's variant "multi-part questions split" reports how many questions it
   split and, for questions with `urls_all`, whether every part's page was found.
+- **Result (2026-12-12):** it split 6 of the 7 multi-part unseen questions and none of the 260 single questions in
+  the main and six-language sets. A page for every part was among the six passages for 6 of the 7, up from 5. So
+  the deploy sets `RAG_DECOMPOSE=1`. Seven questions is a small sample: watch "all parts found" in later runs.
 
 ## Embedding benchmark (OpenAI against BGE-M3)
 
@@ -189,7 +198,8 @@ effect, not a harder question.
 - Header search icon (and "Search" in the mobile menu) opens `worlddigital.ai/search?q=…`, rendered by the site
   worker (`src/search.js`). Search pages are `noindex`.
 - The worker calls `POST /api/rag/site-search`: hybrid search over public pages (`ai` source only, never private or
-  customer knowledge), one result per page with a highlighted snippet. Results are cached at the edge for an hour.
+  customer knowledge), one result per page with a highlighted snippet. No reranker since 2026-12-12 (`RAG_RERANK=0`,
+  see Adaptive reranking). Results are cached at the edge for an hour.
 - AI search is capped per IP (`RAG_SEARCH_DAILY_LIMIT`, 100) and in total (`RAG_SEARCH_DAILY_TOTAL`, 5000) per day.
   Past the cap, or if embeddings fail, search uses exact-word matching (no AI cost). If the backend is down, the
   worker matches page titles and descriptions itself.
@@ -390,10 +400,10 @@ trick questions. Each expected word and right page was checked against the index
 | `RAG_CHUNK_TOKENS`, `RAG_CHUNK_OVERLAP_TOKENS` | `550` (`450` for the 512-token English BGE models), `80` | Chunking |
 | `RAG_API_DAILY_LIMIT`, `RAG_API_DAILY_TOTAL` | `30`, `1000` | Public answer API limits |
 | `RAG_SEARCH_DAILY_LIMIT`, `RAG_SEARCH_DAILY_TOTAL` | `100`, `5000` | Website search: AI searches per IP / in total per day |
-| `RAG_RERANK` | off (production: `1`) | `1` = rerank site search results with Workers AI (`bge-reranker-base`); `auto` = only when unsure |
+| `RAG_RERANK` | off (production: `0`, see Adaptive reranking) | `1` = rerank site search results with Workers AI (`bge-reranker-base`); `auto` = only when unsure |
 | `RAG_RERANK_ANSWERS` | off | The same for the passages written answers read |
 | `RAG_ADAPTIVE_SURE`, `RAG_ADAPTIVE_WIDE` | `0.9`, `20` | `auto` reranking: agreement below which it reranks; candidates it reranks |
-| `RAG_DECOMPOSE` | off | `1` = written answers also search each part of a multi-part question |
+| `RAG_DECOMPOSE` | off (production: `1`) | `1` = written answers also search each part of a multi-part question |
 | `RAG_COMPARE_MODEL` | `@cf/baai/bge-m3` | Model for the side-by-side test |
 | `GEMINI_API_KEY`, `GEMINI_BUDGET_USD`, `GEMINI_PRICE_IN` / `_OUT` | –, `0`, `1.50` / `7.50` | Gemini trials (see Google Gemini below) and web research |
 | `RAG_RESEARCH_MODEL`, `RAG_RESEARCH_DAILY` | `gemini-3.8-flash`, `25` | Web research: default model, questions a day (all admins together) |

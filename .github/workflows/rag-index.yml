@@ -2,13 +2,14 @@ name: Knowledge base (RAG) index
 # Nightly: re-reads every worlddigital.ai page, re-embeds only what changed, removes deleted pages.
 # The chat assistant (AI Ahmad) and the blog draft writer answer from this index.
 # Then runs the answer-quality test (backend/app/rag_eval.json) and reports the score.
+# After each backend deploy (workflow_run): the sync only, no ready answers and no paid quality test.
 # Manual run with question_set=holdout: the unseen questions instead (rag_eval_holdout.json), reported but not gating.
 # Manual run: optionally ask a test question to see a cited answer.
 on:
   schedule:
     - cron: "37 9 * * *"   # ~3:30-4:30am Chicago, after the nightly site deploy
   workflow_run:
-    workflows: ["Deploy tools API (Python + MongoDB → Cloud Run)"]
+    workflows: ["Deploy tools API to Cloud Run"]   # must match deploy-backend.yml's name exactly
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -111,6 +112,8 @@ jobs:
           [ "$code" = "200" ] && { echo "::notice title=Claude::key and model OK"; exit 0; }
           echo "::error title=Claude refused the request::HTTP $code $(jq -r '.error.type + ": " + .error.message' c.json | head -c 300)"; exit 1
       - name: Answer-quality test
+        # after a backend deploy: index sync only. Ready answers and the paid quality test run nightly (and on manual runs).
+        if: github.event_name != 'workflow_run'
         env:
           CLAUDE_KEY: ${{ startsWith(inputs.answer_model, 'claude-') && secrets.ANTHROPIC_API_KEY || '' }}
           FAST_KEY: ${{ startsWith(inputs.answer_model, 'groq:') && secrets.GROQ_API_KEY || startsWith(inputs.answer_model, 'cerebras:') && secrets.CEREBRAS_API_KEY || startsWith(inputs.answer_model, 'huggingface:') && secrets.HF_API_KEY || startsWith(inputs.answer_model, 'gemini:') && secrets.GEMINI_API_KEY || '' }}

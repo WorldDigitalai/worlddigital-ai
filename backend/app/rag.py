@@ -3039,7 +3039,8 @@ class Rag:
         if len(langs) > 1:
             for lg in langs:
                 sub = [r for r in res if r["lang"] == lg]
-                by_lang[lg] = {vid: {"hit_rate": round(100 * sum(1 for r in sub if (r["v"].get(vid) or {}).get("rank")) / len(sub)),
+                by_lang[lg] = {vid: {"hit1": round(100 * sum(1 for r in sub if ((r["v"].get(vid) or {}).get("rank") or 99) <= 1) / len(sub)),
+                                     "hit_rate": round(100 * sum(1 for r in sub if (r["v"].get(vid) or {}).get("rank")) / len(sub)),
                                      "mrr": round(sum(1 / r["v"][vid]["rank"] for r in sub if (r["v"].get(vid) or {}).get("rank")) / len(sub), 3)}
                                for vid, *_ in COMPARE_VARIANTS}
         return {"set": st.get("set"), "questions": n, "languages": langs, "embedded": st.get("embedded", 0), "variants": rows,

@@ -75,7 +75,7 @@ jobs:
               for a in d["adaptive"]:
                   print(f"  below {a['sure']}: reranks {a['reranked_pct']}%, top-1 {a['hit1']}%, top-6 {a['hit_rate']}%, MRR {a['mrr']}, {a['median_ms']} ms")
           for lang, per in (d.get("by_language") or {}).items():
-              print(f"{lang}: " + " | ".join(f"{v['variant']}: top-6 {per[v['id']]['hit_rate']}%, MRR {per[v['id']]['mrr']}" for v in rows))
+              print(f"{lang}: " + " | ".join(f"{v['variant']}: top-1 {per[v['id']].get('hit1')}%, top-6 {per[v['id']]['hit_rate']}%, MRR {per[v['id']]['mrr']}" for v in rows))
           print("Rank of the first right page per question (- = not in the 6 passages):")
           print(" | ".join(v["id"] for v in rows))
           for r in d["per_question"]:

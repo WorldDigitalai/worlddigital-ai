@@ -153,6 +153,24 @@ under a cent for the golden set at list prices.
   with an old `run` gets 409.
 - **Benchmark searches don't count** as visitor searches in the usage numbers (`search(..., record=False)`).
 
+### Multilingual set (`backend/app/rag_eval_multilingual.json`)
+
+26 main-test questions with their right pages, in English and in Spanish, French, Arabic, Urdu and Hindi: 156
+searches. English is the baseline. The questions are the same in every language, so a drop shows the language's
+effect, not a harder question.
+
+- **Keyword search** only matches words the languages share (FHIR, HIPAA, SEO, GEO, Google Ads). In Arabic, Urdu
+  and Hindi script it finds almost nothing, so meaning search does the work. That's where a multilingual model
+  such as BGE-M3 should help.
+- **The reranker** (`bge-reranker-base`) was trained on English and Chinese. Compare "hybrid + reranker" with
+  "hybrid" for each language before reranking questions in other languages.
+- **Results:** the admin shows a by-language table (top 6, with top 1 under it) for the main variants. The workflow
+  log prints every variant for each language.
+- **Cost:** embeddings and reranking only: about a cent at list prices, mostly the reranker, and within Workers
+  AI's daily free allowance.
+- **Translations** were written by AI and haven't been checked by native speakers. The team works in Arabic and
+  Urdu, so those lines are worth a look.
+
 ## Answer speed
 
 - Answers are written as a stream: `POST /api/rag/answer-stream` (NDJSON: `{"type":"text"}` pieces, then

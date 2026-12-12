@@ -379,7 +379,15 @@ ${(() => {
     const costs = Object.keys(per).length ? `<p class="muted" style="font-size:13px;margin-top:8px">Query embeddings per 1,000 searches: ${Object.entries(per).map(([m, v]) => `${esc(m)} ${usd(v)}`).join(' · ')}; the reranker adds ${usd(c.rerank_per_1000_searches_usd)}.${Object.keys(kb).length ? ` Embedding the whole knowledge base once: ${Object.entries(kb).map(([m, v]) => `${esc(m)} ${usd(v)}`).join(' · ')}.` : ''} List prices.</p>` : '';
     return `<h3 style="font-size:16px;margin-top:18px">Embedding comparison <span class="muted" style="font-size:13px;font-weight:400">${esc(cmp.set || 'golden')} questions · ${n(cmp.questions)} · ${esc(fmt(cmp.at))}</span></h3>
 <p class="muted" style="font-size:13px;margin:4px 0 0">Right page among the six passages an answer reads. "Better/worse" counts questions where the right page ranks higher or lower than with the search answers use now.</p>
-${table(['Variant', 'Top 1', 'Top 6', 'Rank score', 'On-topic passages', 'Speed', 'Against answers now'], rows, '', 7)}${costs}`;
+${table(['Variant', 'Top 1', 'Top 6', 'Rank score', 'On-topic passages', 'Speed', 'Against answers now'], rows, '', 7)}${(() => {
+    // multilingual set: the right page among the six passages, per language, for the main search variants
+    const bl = cmp.by_language || {}; const langs = Object.keys(bl);
+    if (langs.length < 2) return '';
+    const LANG = { en: 'English', es: 'Spanish', fr: 'French', ar: 'Arabic', ur: 'Urdu', hi: 'Hindi' };
+    const cols = vs.filter((v) => ['main_h', 'main_hr', 'alt_h', 'alt_hr', 'text'].includes(v.id));
+    const lrows = langs.map((lg) => `<tr><td>${esc(LANG[lg] || lg)}</td>${cols.map((v) => { const x = (bl[lg] || {})[v.id] || {}; return `<td>${pc(x.hit_rate)}${x.hit1 != null ? `<div class="muted" style="font-size:12px">top 1: ${pc(x.hit1)}</div>` : ''}</td>`; }).join('')}</tr>`).join('');
+    return `<p class="muted" style="font-size:13px;margin:10px 0 0">By language: the right page among the six passages (top 6), same questions in each language.</p>${table(['Language', ...cols.map((v) => esc(v.variant))], lrows, '', cols.length + 1)}`;
+  })()}${costs}`;
   })()}</div>
 <div class="card" id="providers" style="margin-top:14px"><h2 class="h" style="font-size:20px">AI providers and controls</h2>
 <p class="muted" style="margin:0 0 8px">Turn a provider off to stop its Knowledge Base answer-generation calls. OpenAI search embeddings are separate. The others answer instead. At least one of Cerebras, Claude and OpenAI must stay on. Changes apply within a few seconds.</p>

@@ -233,3 +233,16 @@ test('unseen questions: score line apart from the main test, and a run button', 
   const none = await (await kbPage('N', ed, st, {}, [], [])).text();
   assert.ok(!none.includes('never used for tuning'));
 });
+
+test('embedding comparison: per-language table for the multilingual set', async () => {
+  const variants = [{ id: 'main_h', variant: 'OpenAI small · hybrid (answers now)', hit_rate: 90 }, { id: 'alt_h', variant: 'BGE-M3 · <i>hybrid</i>', hit_rate: 95 },
+    { id: 'main_a', variant: 'rerank when unsure', hit_rate: 91 }];
+  const by_language = { ar: { main_h: { hit1: 40, hit_rate: 70, mrr: 0.5 }, alt_h: { hit1: 60, hit_rate: 92, mrr: 0.7 } }, en: { main_h: { hit1: 80, hit_rate: 96, mrr: 0.9 }, alt_h: { hit1: 82, hit_rate: 97, mrr: 0.9 } } };
+  const h = await (await kbPage('N', ed, { ...st, compare: { set: 'multilingual', questions: 12, variants, languages: ['ar', 'en'], by_language } }, {}, [], [])).text();
+  assert.match(h, /By language/);
+  assert.match(h, /<td>Arabic<\/td><td>70%<div class="muted" style="font-size:12px">top 1: 40%<\/div><\/td><td>92%<div class="muted" style="font-size:12px">top 1: 60%<\/div><\/td><\/tr>/);
+  const lang = h.split('By language')[1];
+  assert.ok(lang.includes('BGE-M3 · &lt;i&gt;hybrid&lt;/i&gt;') && !lang.includes('rerank when unsure'));   // main variants only, escaped
+  const one = await (await kbPage('N', ed, { ...st, compare: { set: 'golden', questions: 12, variants, languages: ['en'], by_language: {} } }, {}, [], [])).text();
+  assert.ok(!one.includes('By language'));
+});

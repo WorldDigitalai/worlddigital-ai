@@ -698,6 +698,40 @@ def test_embedding_benchmark_in_batches_and_cleanup(env, monkeypatch, tmp_path):
     assert not db()["rag_chunks"].find_one({"embedding_alt": {"$exists": True}})
 
 
+def test_multilingual_benchmark_scores_each_language(env, monkeypatch, tmp_path):
+    c, _ = env
+    c.post("/api/admin/rag/index", headers=H, json={})
+    f = tmp_path / "multi.json"
+    f.write_text(json.dumps([{"q": "How much is keyword research?", "urls": ["/tools"],
+                              "translations": {"es": "¿Cuánto cuesta la investigación de palabras clave?", "ar": "كم تكلفة البحث عن الكلمات المفتاحية؟"}}],
+                            ensure_ascii=False))
+    monkeypatch.setitem(rag_mod.COMPARE_SETS, "multilingual", f)
+    r = rag_mod.Rag(main.settings(), db())
+    d = r.compare(None, "multilingual", budget_s=60)
+    while not d.get("finished"):
+        d = r.compare(d["run"], "multilingual", budget_s=60)
+    assert d["set"] == "multilingual" and d["questions"] == 3 and d["languages"] == ["ar", "en", "es"]
+    assert sorted(q["lang"] for q in d["per_question"]) == ["ar", "en", "es"]
+    ids = [v["id"] for v in d["variants"]]
+    for lang in ("ar", "en", "es"):
+        assert list(d["by_language"][lang]) == ids and set(d["by_language"][lang]["alt_h"]) == {"hit1", "hit_rate", "mrr"}
+    assert d["by_language"]["en"]["main_h"]["hit_rate"] == 100
+
+
+def test_multilingual_set_is_main_questions_in_five_languages():
+    golden = {x["q"] for x in json.loads(rag_mod.EVAL_FILE.read_text())}
+    multi = json.loads(rag_mod.COMPARE_SETS["multilingual"].read_text())
+    assert len(multi) >= 20
+    for x in multi:
+        assert x["q"] in golden, x["q"]   # the English question is a main-test question: English is the baseline
+        assert x["urls"] and "/" not in x["urls"], x["q"]
+        assert sorted(x["translations"]) == ["ar", "es", "fr", "hi", "ur"], x["q"]
+        assert all(t.strip() and t != x["q"] for t in x["translations"].values()), x["q"]
+    # each translation is in its own script or language, not left in English
+    assert all(re.search(r"[\u0600-\u06FF]", x["translations"]["ar"]) and re.search(r"[\u0600-\u06FF]", x["translations"]["ur"])
+               and re.search(r"[\u0900-\u097F]", x["translations"]["hi"]) for x in multi)
+
+
 def test_rerank_only_when_unsure(env, monkeypatch):
     rg = rag_mod.Rag(main.settings(), db())
     calls, top = [], {"agree": 1.0}

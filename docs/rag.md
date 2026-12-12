@@ -680,6 +680,13 @@ model refuses to start when it would not fit (HTTP 429, with how many fit); a vi
 gets "Answers are paused for today" (ready answers still work and cost nothing; Cerebras answers first anyway).
 Shown by the MCP `quality_and_speed` tool as `openai_today` (dollars spent, cap, left, and counts per kind).
 
+**Switched off (since 12 Dec 2026):** "Bulk preparation" in the admin page is off. At about one real visitor question
+a day, ready answers served 3 of 37 in a month, and every page change discards them all (they are tied to the
+site-wide content version), so preparing about 150 a night cost far more than it saved. While it's off, warm and the
+per-page questions write nothing (`switched_off: true`), the nightly job reports that as a note, and visitors'
+questions are answered live. Answers already ready keep working until a page changes. Worth switching back on, with
+answers kept across unrelated page changes, once there are about 10 real questions a day.
+
 Warm order is best first: questions visitors asked (most asked first), then quality-test questions, then per-page
 questions with the pages visitors' answers cite most first. After each warm, `ready_trim` keeps the best
 `RAG_READY_LIVE_MAX` (3000) ready answers live and moves the rest to `rag_answers_archive` (nothing deleted).

@@ -2505,6 +2505,9 @@ class Rag:
         t0 = time.monotonic()
         if PREPARED_PER_PAGE <= 0:
             return {"pages": 0, "written": 0, "questions": 0, "left": 0}
+        if not self.provider_switches()["bulk"]:   # "Bulk preparation" is off in the admin page: these questions only feed it
+            return {"pages": 0, "written_pages": 0, "written": 0, "left": 0, "errors": 0, "switched_off": True, "ms": _ms(t0),
+                    "questions": sum(len(d.get("qs") or []) for d in self.prepared.find({}, {"qs": 1}))}
         pages = list(self.pages.find({"source": "ai", "status": "published"}, {"url": 1, "hash": 1, "title": 1, "content_type": 1}))
         pages = [p for p in pages if p.get("content_type") != "llms" and not p["url"].endswith(".txt")]
         have = {d["_id"]: d for d in self.prepared.find({}, {"hash": 1, "n": 1})}
@@ -2626,7 +2629,8 @@ class Rag:
         archived = self.ready_trim()
         return {"questions": len(qs), "prepared": done - cached, "already_ready": cached, "left": left, "errors": errors,
                 "ready_count": self.answers.count_documents({"v": self._content_version(), "qv": {"$exists": True}}),
-                "paused_for_today": paused["v"], "openai_today": self.openai_daily(), "archived": archived, "ms": _ms(t0)}
+                "paused_for_today": paused["v"], "openai_today": self.openai_daily(), "archived": archived, "ms": _ms(t0),
+                "switched_off": not self.provider_switches()["bulk"]}   # "Bulk preparation" off in the admin page: nothing prepared
 
     def _page_demand(self, days: int = 60) -> dict:
         """How often each page was cited in answers to real visitors (last `days`)."""

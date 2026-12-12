@@ -1285,6 +1285,27 @@ def test_questions_are_written_per_page_and_prepared_as_ready_answers(env, monke
     assert c.post("/api/admin/rag/insights", headers=H, json={"action": "ready-remove", "id": "nope"}).status_code == 404
 
 
+def test_bulk_preparation_switched_off_writes_nothing(env, monkeypatch):
+    c, w = env
+    c.post("/api/admin/rag/index", headers=H, json={})
+    calls = []
+
+    def fake_json(s, **kw):
+        calls.append(kw["user"])
+        return {"questions": ["How much is keyword research 9.99?", "What does keyword research 9.99 include?"]}
+    monkeypatch.setattr(rag_mod, "openai_json", fake_json)
+    rag_mod.Rag(main.settings(), db()).provider_set("bulk", False)
+    r = c.post("/api/admin/rag/warm", headers=H, json={"action": "questions"}).json()
+    assert r["switched_off"] is True and r["written"] == 0 and r["left"] == 0 and not calls   # no model call at all
+    prompts = len(w.prompts)
+    wr = c.post("/api/admin/rag/warm", headers=H).json()
+    assert wr["switched_off"] is True and wr["prepared"] == 0 and wr["errors"] == 0 and len(w.prompts) == prompts
+    rag_mod.Rag(main.settings(), db()).provider_set("bulk", True)   # switched back on: questions are written again
+    r = c.post("/api/admin/rag/warm", headers=H, json={"action": "questions"}).json()
+    assert "switched_off" not in r and r["written_pages"] >= 1 and calls
+    assert c.post("/api/admin/rag/warm", headers=H).json()["switched_off"] is False
+
+
 def test_ready_answer_matching_with_many_stored_questions(env, monkeypatch):
     import random
     c, w = env

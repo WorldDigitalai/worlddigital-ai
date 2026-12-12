@@ -23,6 +23,7 @@ import subprocess
 import tempfile
 import textwrap
 import wave
+from pathlib import Path
 
 import httpx
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -308,7 +309,7 @@ def make_video(s: Settings, *, title: str, excerpt: str, body: str, cover_url: s
                 parts = []
                 for i, line in enumerate(script["voice"]):
                     raw = os.path.join(tmp, f"raw{attempt}_{i}.wav")
-                    open(raw, "wb").write(speak(s, line))
+                    Path(raw).write_bytes(speak(s, line))
                     parts.append(raw)
                 durations, parts = _fit_voice(tmp, parts)
                 break
@@ -317,7 +318,7 @@ def make_video(s: Settings, *, title: str, excerpt: str, body: str, cover_url: s
                 if attempt == 2 or not ("too long" in str(e) or "bad video script" in str(e)):
                     raise
         lst = os.path.join(tmp, "list.txt")
-        open(lst, "w").write("".join(f"file '{p}'\n" for p in parts))
+        Path(lst).write_text("".join(f"file '{p}'\n" for p in parts))
         vo = os.path.join(tmp, "vo.wav")
         _ff("-f", "concat", "-safe", "0", "-i", lst, "-af", f"apad=whole_dur={sum(durations):.3f}", vo)
         total = sum(durations)
@@ -339,26 +340,27 @@ def make_video(s: Settings, *, title: str, excerpt: str, body: str, cover_url: s
             raise ApiError(f"audio mix failed: {r.stderr[-300:]!r}", 502, "The video sound could not be made.")
         out = os.path.join(tmp, "out.mp4")
         vbit = max(250, int((MAX_BYTES * 8 * 0.92 / total - 100_000) / 1000))
-        enc = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                                "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mix, "-map", "0:v", "-map", "1:a",
-                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-maxrate", f"{vbit}k",
-                                "-bufsize", f"{vbit * 2}k", "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest",
-                                "-movflags", "+faststart", out], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            for fr in render_frames(script, cover, durations):
-                enc.stdin.write(fr)
-            enc.stdin.close()
-            err = enc.stderr.read().decode(errors="ignore")
-            enc.wait(timeout=240)
-        except Exception as e:  # noqa: BLE001
-            enc.kill()
-            raise ApiError(f"encode failed: {e}", 502, "The video could not be made.") from e
+        # a with-block closes the encoder's pipes (and waits for it) however this ends
+        with subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                               "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", mix, "-map", "0:v", "-map", "1:a",
+                               "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-maxrate", f"{vbit}k",
+                               "-bufsize", f"{vbit * 2}k", "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest",
+                               "-movflags", "+faststart", out], stdin=subprocess.PIPE, stderr=subprocess.PIPE) as enc:
+            try:
+                for fr in render_frames(script, cover, durations):
+                    enc.stdin.write(fr)
+                enc.stdin.close()
+                err = enc.stderr.read().decode(errors="ignore")
+                enc.wait(timeout=240)
+            except Exception as e:  # noqa: BLE001
+                enc.kill()
+                raise ApiError(f"encode failed: {e}", 502, "The video could not be made.") from e
         if enc.returncode or not os.path.exists(out):
             raise ApiError(f"encode failed: {err[-300:]}", 502, "The video could not be made.")
         loud = max_volume_db(out)
         if loud < -30:  # rule: never ship a silent video
             raise ApiError(f"video audio too quiet ({loud} dB)", 502, "The video came out without sound, so it was not used.")
-        data = open(out, "rb").read()
+        data = Path(out).read_bytes()
     if len(data) > MAX_BYTES:
         raise ApiError(f"video too large ({len(data)} bytes)", 502, "The video came out too large.")
     return {"b64": base64.b64encode(data).decode(), "type": "video/mp4", "duration": round(total, 1),

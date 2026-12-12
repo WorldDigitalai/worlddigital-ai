@@ -236,7 +236,7 @@ html+='<div class="rp-fixes"><h3>Your top fixes</h3>'+(fx.length?'<p class="rp-f
 ['onpage','speed','google','backlinks','ai'].forEach(function(key){var x=r.sections[key];if(!x)return;
 html+='<section class="rp-sec"><div class="rp-sh"><h3>'+esc(x.title)+'</h3>'+(x.ok?'<span class="rp-score '+col(x.score)+'">'+x.score+'/100</span>':'<span class="rp-score na">n/a</span>')+'</div>';
 if(x.ok){html+='<div class="rp-bar"><i class="'+col(x.score)+'" style="width:'+x.score+'%"></i></div><dl class="rp-facts">'+x.facts.map(function(f){return'<div><dt>'+esc(f[0])+'</dt><dd>'+esc(f[1])+'</dd></div>'}).join('')+'</dl>';
-if(x.keywords&&x.keywords.length)html+='<div class="rp-tw"><table class="rp-kw"><thead><tr><th>Top keyword</th><th>Monthly searches</th><th>Your position</th></tr></thead><tbody>'+x.keywords.map(function(k){return'<tr><td>'+esc(k.keyword)+'</td><td>'+Number(k.volume||0).toLocaleString('en-US')+'</td><td>'+(k.position?'#'+k.position:'—')+'</td></tr>'}).join('')+'</tbody></table></div>';
+if(x.keywords&&x.keywords.length)html+='<div class="rp-tw"><table class="rp-kw"><thead><tr><th scope="col">Top keyword</th><th scope="col">Monthly searches</th><th scope="col">Your position</th></tr></thead><tbody>'+x.keywords.map(function(k){return'<tr><td>'+esc(k.keyword)+'</td><td>'+Number(k.volume||0).toLocaleString('en-US')+'</td><td>'+(k.position?'#'+k.position:'—')+'</td></tr>'}).join('')+'</tbody></table></div>';
 html+=x.issues&&x.issues.length?'<ul class="rp-issues">'+x.issues.map(function(i){return'<li>'+esc(i.text)+'</li>'}).join('')+'</ul>':'<p class="rp-okline">No major problems found here.</p>'}
 else html+='<p class="rp-okline">'+esc(x.note)+'</p>';
 html+=cta(h)+'</section>'});

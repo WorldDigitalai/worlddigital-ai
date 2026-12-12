@@ -506,6 +506,18 @@ def test_unseen_questions_stay_apart_from_the_main_set():
     assert sum(1 for c in hold if c.get("urls_all")) >= 5 and sum(1 for c in hold if c.get("negative")) >= 5
 
 
+def test_right_page_patterns():
+    from app.rag import url_hit
+    assert url_hit("/about", "https://worlddigital.ai/about") and url_hit("google-ads", "https://worlddigital.ai/blog/google-ads-x")
+    home = "=https://worlddigital.ai/"   # the home page's address is part of every other one: "=" matches it alone
+    assert url_hit(home, "https://worlddigital.ai/") and url_hit(home, "https://worlddigital.ai")
+    assert not url_hit(home, "https://worlddigital.ai/about") and not url_hit(home, "https://worlddigital.ai/blog/")
+    for f in (rag_mod.EVAL_FILE, *rag_mod.COMPARE_SETS.values()):
+        for c in json.loads(f.read_text()):
+            for u in c.get("urls") or [u for g in c.get("urls_all") or [] for u in g]:
+                assert u.startswith("=https://") if u.startswith("=") else len(u) > 3, (f.name, c["q"], u)
+
+
 def test_sentence_checks_and_yes_no():
     from app.rag import answer_facts, says_no
     hits = [{"url": "https://x/a", "title": "Pricing", "text": "Keyword research costs $9.99 for all ten keywords."},

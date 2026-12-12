@@ -189,6 +189,12 @@ _M, _A = _SHORT.get(EMBED_MODEL, EMBED_MODEL), _SHORT.get(ALT_MODEL, ALT_MODEL)
 _ANS_RR = RERANK_ANSWERS if ANSWER_RETRIEVAL == "hybrid" else None   # None: answers use another search mode
 
 
+def url_hit(pattern: str, url: str) -> bool:
+    """A right page in the question sets: part of its address, or "=" and the whole address (for the home page,
+    whose address is part of every other one)."""
+    return url.rstrip("/") == pattern[1:].rstrip("/") if pattern.startswith("=") else pattern in url
+
+
 def _now(answers: bool, site: bool) -> str:
     """ (answers now)", " (site search now)", " (answers and site search now)" or ""."""
     users = [w for w, on in (("answers", answers), ("site search", site)) if on]
@@ -2879,15 +2885,15 @@ class Rag:
             groups = c.get("urls_all") or []   # multi-part question: a right page for each part
             exp = c.get("urls") or [u for g in groups for u in g] or ([c["source"]] if c.get("source") else [])
             ranked = [p["url"] for p in a.get("passages", [])]
-            rank = next((i + 1 for i, u in enumerate(ranked) if any(e in u for e in exp)), None) if exp else None
+            rank = next((i + 1 for i, u in enumerate(ranked) if any(url_hit(e, u) for e in exp)), None) if exp else None
             if exp:
                 with_exp += 1
                 hit += rank is not None
                 rr_sum += 1 / rank if rank else 0
-            cited = not exp or any(e in u for u in urls for e in exp)
+            cited = not exp or any(url_hit(e, u) for u in urls for e in exp)
             cited_ok += cited
-            parts_found = sum(any(e in u for u in ranked for e in g) for g in groups)
-            parts_cited = sum(any(e in u for u in urls for e in g) for g in groups)
+            parts_found = sum(any(url_hit(e, u) for u in ranked for e in g) for g in groups)
+            parts_cited = sum(any(url_hit(e, u) for u in urls for e in g) for g in groups)
             parts_ok = parts_found == parts_cited == len(groups)
             if groups:
                 multi += 1
@@ -3057,7 +3063,7 @@ class Rag:
                 continue
             tm = dict(getattr(self._local, "timing", None) or {})
             hits = per_page(wide, ANSWER_SOURCES)
-            match = [any(e in h["url"] for e in exp) for h in hits]
+            match = [any(url_hit(e, h["url"]) for e in exp) for h in hits]
             groups = c.get("groups") or []
             out[vid] = {"rank": next((i + 1 for i, m in enumerate(match) if m), None),
                         "on": round(sum(match) / len(hits), 3) if hits else 0.0,
@@ -3065,7 +3071,7 @@ class Rag:
                         "db": int(tm.get("db_ms") or 0) + int(tm.get("parts_ms") or 0) + int(tm.get("translate_ms") or 0)
                         + (int(tm.get("embed_ms") or 0) if tm.get("translated") else 0),
                         "rr": int(tm.get("rerank_ms") or 0) if rr else 0, "tr": bool(tm.get("translated")),
-                        "all": all(any(any(e in h["url"] for e in g) for h in hits) for g in groups) if groups else None,
+                        "all": all(any(any(url_hit(e, h["url"]) for e in g) for h in hits) for g in groups) if groups else None,
                         "split": int(tm.get("parts") or 0) if mode in ("parts", "english") else 0,
                         "ag": tm.get("agree"), "reranked": bool(wide) and "+rerank" in str(wide[0].get("method"))}
         return {"q": q, "lang": c["lang"], "emb": emb, "v": out, "groups": len(c.get("groups") or [])}

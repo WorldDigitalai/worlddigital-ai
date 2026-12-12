@@ -147,6 +147,12 @@ about both.
   `RAG_TRANSLATE=1`, with multi-part questions split): the share of questions it translated, and a time that
   includes the translation and the English text's embedding. A slow model is dropped after the usual stall time
   (`RAG_FAST_STALL_S`), so a translation never holds an answer up for long.
+- **Results (2026-12-12, six-language set, 156 searches):** the right page came first for 89% of questions (63%
+  without translation) and was among the six passages for 100% (85%); MRR 0.94 (0.715). Every language reached
+  88–92% first and 100% among the six, Hindi up from 46% / 54% and Urdu from 31% / 65%. 53 questions moved up, 2
+  moved down one place (the HIPAA question in Arabic and French). It translated 83% of the questions: all 130 in
+  another language and none of the 26 in English, and none of the 183 main and unseen questions would be
+  translated either. Median time 549 ms (201 ms without), as only questions in another language wait for one.
 
 ## Embedding benchmark (OpenAI against BGE-M3)
 
@@ -205,7 +211,8 @@ effect, not a harder question.
   77% / 100%, French 65% / 100%, Arabic 73% / 92%, Hindi 46% / 54%, Urdu 31% / 65%. BGE-M3 hybrid: 81% / 96%,
   73% / 96%, 62% / 100%, 81% / 100%, 69% / 100%, 65% / 85%. BGE-M3 is far better in Hindi and Urdu but slightly
   worse in English, and on the 141 English main and unseen questions it was no better (10 better, 13 worse), so
-  the live model stays OpenAI.
+  the live model stays OpenAI. Searching other languages in English beat both in every language (see Questions in
+  other languages).
 
 ## Answer speed
 
@@ -357,7 +364,9 @@ Changes are written to the admin log.
 ## Quality test (`backend/app/rag_eval.json`)
 
 Each case has `q`, plus `expect` (words that must appear in the answer), `urls` (path fragments that should be
-retrieved and cited), or `negative: true` for questions the site has no answer to. For a negative case, the
+retrieved and cited; `=` and a full address match that page only, for the home page, whose address is part of every
+other one), or `negative: true` for questions the site has no answer to. A page counts as right when its indexed
+text states the fact asked about. For a negative case, the
 assistant must say it doesn't know. Reported metrics:
 
 - **Retrieval hit rate:** the expected page appears among the retrieved passages.

@@ -3,7 +3,8 @@ name: Knowledge base embedding comparison
 # Workers AI, in ten variants (hybrid search, hybrid + reranker, rerank when unsure, multi-part questions split,
 # other languages searched in English, meaning only, keywords only),
 # scored on the six passages an answer would read. Uses a separate embedding field and index: the website and chat
-# keep using the current model. Embedding and reranking only, no answers are written: it costs well under a cent.
+# keep using the current model. No answers are written: embedding and reranking cost very little, and on the
+# six-language set each question in another language adds one short translation by the answer model.
 # Logs show quality and speed, and cost only as a ratio; the admin API has the full report.
 # "cleanup" removes the test data again.
 on:

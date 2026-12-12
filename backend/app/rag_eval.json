@@ -24,8 +24,8 @@
    "meta|facebook"
   ],
   "urls": [
-   "ads",
-   "/services"
+   "/services",
+   "llms-full"
   ],
   "tag": "core"
  },
@@ -35,8 +35,10 @@
    "seo"
   ],
   "urls": [
-   "seo",
-   "geo",
+   "ai-seo-agency",
+   "ai-seo-pricing",
+   "generative-engine-optimization",
+   "local-seo-services",
    "/services"
   ],
   "tag": "core"
@@ -109,8 +111,10 @@
    "24.99"
   ],
   "urls": [
-   "content",
-   "/tools"
+   "services/content-marketing",
+   "/services",
+   "/tools",
+   "=https://worlddigital.ai/"
   ],
   "tag": "core"
  },
@@ -182,8 +186,7 @@
    "ai"
   ],
   "urls": [
-   "generative-engine-optimization",
-   "/geo"
+   "generative-engine-optimization"
   ],
   "tag": "core"
  },
@@ -487,7 +490,9 @@
    "location"
   ],
   "urls": [
-   "/enterprise"
+   "=https://worlddigital.ai/enterprise",
+   "=https://worlddigital.ai/services",
+   "franchises"
   ],
   "tag": "page"
  },
@@ -497,7 +502,7 @@
    "per location|location"
   ],
   "urls": [
-   "/enterprise",
+   "=https://worlddigital.ai/enterprise",
    "local-seo-services"
   ],
   "tag": "page"
@@ -549,7 +554,8 @@
    "proposal|budget|depends"
   ],
   "urls": [
-   "google-ads-agency"
+   "google-ads-agency",
+   "google-ads-management-services-vs-google-ads-manager"
   ],
   "tag": "page"
  },
@@ -677,7 +683,8 @@
   ],
   "urls": [
    "/testimonials",
-   "/about"
+   "/about",
+   "=https://worlddigital.ai/"
   ],
   "tag": "page"
  },
@@ -688,7 +695,8 @@
   ],
   "urls": [
    "/testimonials",
-   "/"
+   "/about",
+   "=https://worlddigital.ai/"
   ],
   "tag": "page"
  },
@@ -937,7 +945,8 @@
    "partner|firm|connect"
   ],
   "urls": [
-   "ehr-emr-integration"
+   "ehr-emr-integration",
+   "epic-ehr-api-vs-custom-integration-for-saas-teams"
   ],
   "tag": "visitor"
  },

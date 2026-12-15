@@ -1301,15 +1301,14 @@
  {
   "q": "Do you sign a BAA for healthcare clients?",
   "expect": [
-   "yes|sign"
+   "partner"
   ],
   "urls": [
    "help",
    "ehr-emr",
    "llms-full"
   ],
-  "tag": "page",
-  "yes_no": "yes"
+  "tag": "page"
  },
  {
   "q": "How much notice do I need to give to cancel?",

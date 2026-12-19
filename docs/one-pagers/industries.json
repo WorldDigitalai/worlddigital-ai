@@ -1,0 +1,257 @@
+[
+  {
+    "slug": "healthcare",
+    "name": "Healthcare Practices",
+    "hook": "Patients search \"near me\" and ask AI assistants before they ever call.",
+    "pains": [
+      "Phone calls and bookings depend on a few directory listings",
+      "Ad clicks that never become booked visits",
+      "Worry about patient data when marketing and EHR meet"
+    ],
+    "fixes": [
+      "Local SEO and AI-search visibility so your practice is named in Google and AI answers",
+      "Google Ads managed for cost per booked visit, not clicks",
+      "EHR/EMR integration with BAA signing; patient data stays in the EHR"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "dental",
+    "name": "Dental & Orthodontics",
+    "hook": "New patients compare reviews, maps and AI answers in minutes.",
+    "pains": [
+      "Competing practices outrank you for \"dentist near me\"",
+      "Procedure pages (implants, aligners) are thin or missing",
+      "Inconsistent listings across locations"
+    ],
+    "fixes": [
+      "Local SEO and listings consistency",
+      "Service pages for high-value procedures plus content marketing",
+      "Google Ads tied to booked consultations"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "legal",
+    "name": "Law Firms",
+    "hook": "Clients search the exact legal problem they have, at the moment they need help.",
+    "pains": [
+      "Practice-area pages that do not rank",
+      "High cost per lead from broad ad campaigns",
+      "No presence when AI tools recommend attorneys"
+    ],
+    "fixes": [
+      "Keyword research and practice-area content",
+      "Google Ads managed by intent and case type",
+      "AI search visibility (AEO & GEO) so your firm is cited"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "home-services",
+    "name": "Home Services (HVAC, Plumbing, Roofing, Electrical)",
+    "hook": "Customers call the first trusted result when something breaks.",
+    "pains": [
+      "Missing from the map pack in your service area",
+      "Lead-service ads that burn budget on bad calls",
+      "A website that does not turn visits into calls"
+    ],
+    "fixes": [
+      "Local SEO built around each city you serve",
+      "Google Ads managed for calls and booked jobs",
+      "Fast, mobile-first website design and management"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "hospitality",
+    "name": "Hotels & Hospitality",
+    "hook": "Travelers decide on search and AI answers long before they hit an OTA.",
+    "pains": [
+      "Paying OTA commissions for bookings you could win direct",
+      "Property pages that compete against your own brand",
+      "Scale problems across many properties"
+    ],
+    "fixes": [
+      "Enterprise SEO for hospitality brands",
+      "Technical SEO at scale and location pages",
+      "Direct-booking focused Google, Meta and Snapchat ads"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "restaurants",
+    "name": "Restaurants & Cafes",
+    "hook": "Hungry customers search \"open now\" and pick whatever shows first.",
+    "pains": [
+      "Wrong hours or menus across Google and listings",
+      "Few reviews and weak local ranking",
+      "Social and ad spend with no tracking"
+    ],
+    "fixes": [
+      "Local SEO and listings consistency",
+      "Menu and event content that ranks",
+      "Meta and Google ads for reservations and orders"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "real-estate",
+    "name": "Real Estate & Property",
+    "hook": "Buyers and sellers research neighborhoods and agents online first.",
+    "pains": [
+      "Portals own the leads for your listings",
+      "No local authority content for your areas",
+      "Slow, dated site"
+    ],
+    "fixes": [
+      "Neighborhood and market content marketing",
+      "Local SEO for agent and brokerage brand",
+      "Website design and management built to capture leads"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "retail-ecommerce",
+    "name": "Retail & E-commerce",
+    "hook": "Shoppers compare products in search and AI assistants before buying.",
+    "pains": [
+      "Thin product and category pages",
+      "Paid traffic that does not return its cost",
+      "Invisible in AI shopping answers"
+    ],
+    "fixes": [
+      "SEO and content generation for product and category pages",
+      "Google and Meta ads managed for return",
+      "AI search visibility (AEO & GEO)"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "automotive",
+    "name": "Automotive & Dealerships",
+    "hook": "Buyers search model, price and \"near me\" repeatedly before visiting.",
+    "pains": [
+      "Third-party listing sites capture your demand",
+      "Multiple stores with duplicate or weak pages",
+      "Service-department revenue left in search"
+    ],
+    "fixes": [
+      "Multi-location SEO and location pages",
+      "Google Ads for sales and service appointments",
+      "Content on models, financing and service"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "franchise",
+    "name": "Franchises & Multi-location Brands",
+    "hook": "One brand, many locations, and each needs to win its own city.",
+    "pains": [
+      "Inconsistent listings and location pages",
+      "Local owners running unmanaged ads",
+      "No single view of what is working"
+    ],
+    "fixes": [
+      "Technical SEO at scale and location pages",
+      "Listings consistency across every location",
+      "Central ad management with one reporting view"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "professional-services",
+    "name": "Accounting, Finance & Consulting",
+    "hook": "Business clients vet advisors online before they ever reach out.",
+    "pains": [
+      "Generic site that does not show expertise",
+      "Few ranking pages for your specialties",
+      "Referrals are your only pipeline"
+    ],
+    "fixes": [
+      "Expertise content and keyword research",
+      "Local and AI search visibility",
+      "Website redesign focused on enquiries"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "fitness-wellness",
+    "name": "Fitness, Wellness & Salons",
+    "hook": "Members choose the studio that looks best and books easiest.",
+    "pains": [
+      "Competing studios dominate \"near me\" search",
+      "Trial offers that do not convert",
+      "Reviews and listings out of date"
+    ],
+    "fixes": [
+      "Local SEO and listings management",
+      "Meta and Google ads for trials and first visits",
+      "Website with simple online booking"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "education",
+    "name": "Education & Training",
+    "hook": "Students and parents research programs and compare options online.",
+    "pains": [
+      "Program pages that do not rank",
+      "Ad spend without tracked enrolments",
+      "Not cited when AI answers \"best program for...\""
+    ],
+    "fixes": [
+      "Program content and keyword research",
+      "Google Ads managed for enquiries and enrolment",
+      "AI search visibility (AEO & GEO)"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "b2b-industrial",
+    "name": "B2B, Manufacturing & Construction",
+    "hook": "Buyers search specs, suppliers and \"contractor near me\" before RFQs.",
+    "pains": [
+      "Catalog and capability pages invisible in search",
+      "Long sales cycle with no nurturing content",
+      "Website that looks dated to procurement teams"
+    ],
+    "fixes": [
+      "Technical SEO and capability content",
+      "Google Ads on high-intent supplier terms",
+      "Website design and management"
+    ],
+    "results": [],
+    "testimonial": null
+  },
+  {
+    "slug": "nonprofit",
+    "name": "Nonprofits & Community Organizations",
+    "hook": "Donors and volunteers look for causes they can trust online.",
+    "pains": [
+      "Limited budget and no marketing staff",
+      "Mission stories that do not reach search",
+      "Donor and volunteer pages hard to find"
+    ],
+    "fixes": [
+      "Affordable SEO with no long-term contract",
+      "Content that tells your mission and ranks",
+      "Website management so staff can focus on programs"
+    ],
+    "results": [],
+    "testimonial": null
+  }
+]

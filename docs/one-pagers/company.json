@@ -1,0 +1,53 @@
+{
+  "_readme": "Fill in any field and run: node build.js && node pdf.js. Empty fields are left out of the page.",
+  "company": "WorldDigital.ai",
+  "logoUrl": "https://worlddigital.ai/icon-192.png",
+  "headline": "Get found first, in Google and in AI answers.",
+  "offer": {
+    "title": "SEO & AI Search Visibility",
+    "price": "$199.99",
+    "priceNote": "per month, no long-term contract",
+    "description": "Local SEO, AI search visibility (AEO & GEO), keyword research and content marketing, done hands-on by Ahmad."
+  },
+  "services": [
+    {
+      "title": "Google Ads Management",
+      "text": "Google, Meta and Snapchat campaigns. Quoted after a short conversation."
+    },
+    {
+      "title": "Website Design & Management",
+      "text": "Custom design and ongoing management. Quoted after a short conversation."
+    },
+    {
+      "title": "Multi-location Programs",
+      "text": "Technical SEO at scale, location pages and listings consistency."
+    }
+  ],
+  "guarantee": "we never promise rankings. Your accounts stay in your name and our editor access can be removed any time.",
+  "ctaTitle": "See where you stand today, free.",
+  "ctaText": "Get your free SEO report, or book a short call and we will walk through it with you.",
+  "buttons": [
+    {
+      "label": "Free SEO report",
+      "url": "https://worlddigital.ai/free-seo-report"
+    },
+    {
+      "label": "Book a call",
+      "url": "https://calendar.app.google/X5ghVrBxfR8jTBdA7"
+    }
+  ],
+  "footer": "worlddigital.ai · support@worlddigital.ai · WorldDigital.ai Corporation LLC · Houston, TX & Murfreesboro, TN",
+  "sender": {
+    "name": "",
+    "title": "",
+    "phone": "",
+    "email": ""
+  },
+  "results": [],
+  "testimonial": {
+    "quote": "",
+    "name": "",
+    "role": ""
+  },
+  "extraNote": ""
+}

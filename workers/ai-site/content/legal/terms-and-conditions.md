@@ -1,6 +1,6 @@
 ---
 title: Terms and Conditions
-updated: December 9, 2026
+updated: December 20, 2026
 ---
 ## 1. Acceptance of Terms
 
@@ -48,7 +48,7 @@ To the maximum extent permitted by law, WorldDigital AI shall not be liable for 
 
 ## 8. Termination
 
-Either party may terminate this agreement at any time. We reserve the right to suspend or terminate accounts that violate these terms. Upon termination, your right to access the platform ceases immediately and your data will be retained per our [Privacy Policy](/privacy-policy).
+Either party may end this agreement. Cancelling a plan takes one month's notice, as described in section 4. We reserve the right to suspend or terminate accounts that violate these terms. Upon termination, your right to access the platform ceases immediately and your data will be retained per our [Privacy Policy](/privacy-policy).
 
 ## 9. Governing Law
 

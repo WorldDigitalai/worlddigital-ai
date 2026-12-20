@@ -61,11 +61,25 @@ export const TITLE_FIXES = [
     from: "Google Ads Management Services vs Google Ads Manager",
     to: "Google Ads Manager vs Management Services: Which Fits You?",
     why: "search wording" },
+  // 2026-12-20 (second batch): titles lead with the searched words for posts ranked about #14 to #18.
+  { slug: "youtube-shorts-marketing-guide",
+    from: "YouTube Shorts Marketing Guide for Businesses",
+    to: "YouTube Shorts Ads & Marketing: A Guide for Businesses",
+    why: "search wording" },
+  { slug: "best-google-ads-automation-tool",
+    from: "Best Google Ads Automation Tool for Small Businesses in 2026",
+    to: "Best Google Ads Automation Tools & AI Software in 2026",
+    why: "search wording" },
+  // Only the SEO title of this editor post held this text; its on-page heading stays as it is.
+  { slug: "worlddigital-ai-vs-profound-vs-peec-ai-for-ai-search-visibility",
+    from: "Generative Engine Optimization Agency: Compare Options",
+    to: "Profound vs Peec AI vs WorldDigital.ai: Pricing & Fit",
+    why: "the SEO title did not name the tools the post compares" },
 ];
 
 // Runs once per flag: the kv flag remembers it. A new fix gets a new flag; fixes already applied match no rows, so running them again changes nothing.
 // The SEO title changes too, but only where it still holds the old title.
-export function applyTitleFixes(exec, flag = 'title_fix_2026_12_20', now = new Date().toISOString()) {
+export function applyTitleFixes(exec, flag = 'title_fix_2026_12_20b', now = new Date().toISOString()) {
   if (first(exec(`SELECT v FROM kv WHERE k = ?`, flag))) return;
   for (const { slug, from, to } of TITLE_FIXES) {
     exec(`UPDATE posts SET title = ?, updated_at = ? WHERE slug = ? AND title = ?`, to, now, slug, from);

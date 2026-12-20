@@ -1732,7 +1732,9 @@ def test_daily_openai_limits_bulk_tests_backup(env, monkeypatch):
         r.evaluate("gpt-5.4-mini", limit=3)
     assert e.value.status == 429 and "test limit" in e.value.public
     # bulk preparation stops at its limit and leaves the rest for tomorrow, with no errors
-    out = r.warm(budget_s=60)
+    # one worker: mongomock checks the cap and adds one in two unlocked steps (real MongoDB does both atomically), so with
+    # several workers two can both see bulk=2 < 3 and take a slot each; this test is about the limits, not concurrency
+    out = r.warm(budget_s=60, workers=1)
     assert out["paused_for_today"] is True and out["prepared"] == 3 and out["left"] > 0 and out["errors"] == 0
     d = r.openai_daily()
     assert {k: d[k] for k in ("bulk", "tests", "backup")} == {"bulk": {"used": 3, "limit": 3, "left": 0},

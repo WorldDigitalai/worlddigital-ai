@@ -2,7 +2,7 @@
 // Same format as worlddigital.us, written for the company. Social-platform pages are left out on purpose
 // (they come back later as the Social & Email Autopilot service).
 
-export const UPDATED = '2026-12-09';
+export const UPDATED = '2026-12-20';
 const SITE = 'https://worlddigital.ai';
 
 // One group only: crawlers that find a group naming them ignore the "*" group,
@@ -50,15 +50,15 @@ Disallow: /blog-admin
 Sitemap: ${SITE}/sitemap.xml
 `;
 
-export const LLMS = `# WorldDigital.ai — Software Company
+export const LLMS = `# WorldDigital.ai — Software Company & Digital Marketing Agency
 
 Last updated: ${UPDATED}
 
-> WorldDigital.ai Corporation LLC is a software company serving SMBs, SMEs and enterprises across the United States and Canada, from hubs in Houston, TX and Murfreesboro, TN. We make AI marketing software (a free SEO and AI visibility report, keyword research and a content generator) and build custom software: web apps and portals, AI automation and agents, and API integrations. For healthcare, WorldDigital.ai manages Google Ads for appointment-booking campaigns; independent third-party providers handle EHR/EMR integration. Managed SEO, Google Ads and website services are available as add-ons.
+> WorldDigital.ai Corporation LLC is a software company and digital marketing agency serving SMBs, SMEs and enterprises across the United States and Canada, from hubs in Houston, TX and Murfreesboro, TN. We make AI marketing software (a free SEO and AI visibility report, keyword research and a content generator), run SEO, AI search visibility (AEO and GEO) and Google Ads for clients, and build custom software: web apps and portals, AI automation and agents, and API integrations. For healthcare, WorldDigital.ai manages Google Ads for appointment-booking campaigns; independent third-party providers handle EHR/EMR integration. Managed SEO, Google Ads and website services are available as add-ons.
 
 Software: SEO & AI visibility report (free), keyword research ($9.99 one-time), content generator ($24.99 one-time), Social & Email Autopilot (coming soon). Custom software (small projects from $199.99, larger ones by free fixed-price quote): web apps and customer portals, booking and payment apps (for example for yoga studios, salons and clinics), AI automation and agents, API and data integrations. Healthcare: WorldDigital.ai manages Google Ads intended to generate patient appointment bookings. Independent third-party specialists, not WorldDigital.ai, scope, build, manage and support Epic, FHIR, HL7 and other EHR/EMR integrations. WorldDigital.ai may refer clients to those providers.
 
-Add-on services: SEO and AI search visibility (SEO, AI SEO, AEO, GEO), technical, national and local SEO, Google Business Profile, keyword research, content marketing, Google Ads and PPC management, website design and management, analytics and reporting (GA4, Search Console).
+Marketing services: SEO and AI search visibility (SEO, AI SEO, AEO, GEO), technical, national and local SEO, Google Business Profile, keyword research, content marketing, Google Ads and PPC management, website design and management, analytics and reporting (GA4, Search Console).
 
 Pricing: the SEO & AI Search Visibility plan is $199.99 per month, tax included, with SEO, AI SEO, AEO and GEO included, no long-term contract, and one month's notice to cancel. Google Ads management and website projects are quoted after a short conversation.
 
@@ -69,12 +69,12 @@ Founder: Ahmad Awwad, digital marketing strategist (personal site: https://world
 Clients include Murfreesboro Kabob, RPM Auto Group and Bean Loft Coffee Company in Murfreesboro, TN.
 
 ## Pages
-- [Home](${SITE}/) — Our software, custom software and add-on services
+- [Home](${SITE}/) — Our software, custom software and marketing services
 - [Products](${SITE}/tools) — Our software and prices: free SEO & AI visibility report, keyword research ($9.99), content generator ($24.99)
 - [Custom software](${SITE}/custom-software) — Custom software development: web apps and portals, AI automation and agents, API integrations; from $199.99
 - [Contact](${SITE}/contact) — Contact form for software, custom projects and services
 - [About](${SITE}/about) — The company, how we work, founder
-- [Services](${SITE}/services) — Add-on managed services
+- [Services](${SITE}/services) — Managed marketing services
 - [AI SEO Agency](${SITE}/ai-seo-agency) — SEO, AI SEO, answer engine optimization (AEO) and generative engine optimization (GEO), $199.99/month
 - [AI SEO Pricing](${SITE}/ai-seo-pricing) — what AI SEO (AEO/GEO) costs in 2026, from Fiverr gigs and $100-$500 plans to $1,500+/month agencies, with sources; WorldDigital.ai is $199.99/month, tax included, no long-term contract
 - [Local SEO services](${SITE}/local-seo-services) — Google Business Profile, Maps and “near me” rankings, citations and reviews, included in the $199.99/month plan
@@ -115,7 +115,7 @@ Last updated: ${UPDATED}
 
 ## Company
 - Legal name: WorldDigital.ai Corporation LLC
-- Type: Software company (SaaS marketing tools and custom software development), with managed marketing services as add-ons
+- Type: Software company and digital marketing agency: SaaS marketing tools and custom software development, plus managed SEO, AI search visibility (AEO and GEO), Google Ads and website services
 - Founded: 2023
 - Service area: the whole United States and Canada (remote). Hubs: Houston, Texas and Murfreesboro, Tennessee
 - Languages: English, Arabic and Urdu (marketing and content in Arabic and Urdu too). Spanish is not offered.

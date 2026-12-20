@@ -171,7 +171,7 @@ function header(path) {
   const links = NAV.map(([h, t]) => `<a href="${h}"${cur(h)}>${esc(t)}</a>`).join('');
   return `<a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="wrap topin">
-<a class="brand" href="/"><img src="/icon-72.webp" alt="WorldDigital.ai logo" width="36" height="36"><span>WorldDigital.ai<small>Software company · Serving the US &amp; Canada</small></span></a>
+<a class="brand" href="/"><img src="/icon-72.webp" alt="WorldDigital.ai logo" width="36" height="36"><span>WorldDigital.ai<small>Software company &amp; marketing agency · US &amp; Canada</small></span></a>
 <nav class="nav" aria-label="Main">${links}</nav>
 <div class="nav-cta"><a class="srch" href="/search" aria-label="Search the site" title="Search"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg></a><a class="btn ghost" href="${CONTACT}">Contact</a><a class="btn red" href="${START}">Start free</a></div>
 <details class="menu"><summary aria-label="Menu">Menu</summary><nav aria-label="Mobile">${links}<a href="/search">Search</a><a href="${START}">Start free</a><a href="${CONTACT}">Contact</a></nav></details>
@@ -372,7 +372,7 @@ export const ORG = {
     { '@type': 'Offer', name: 'Keyword research (10 keywords)', price: '9.99', priceCurrency: 'USD', url: `${SITE}/services/keyword-research` },
     { '@type': 'Offer', name: 'Content pack (5 ads or posts)', price: '24.99', priceCurrency: 'USD', url: `${SITE}/services/content-marketing` },
   ] },
-  description: 'Software company making AI marketing tools (SEO and AI visibility report, keyword research, content generator) and building custom software and AI automation (with partner-delivered EHR/EMR integration) for SMBs, SMEs and enterprises across the US and Canada, with managed SEO, Google Ads and website services as add-ons.',
+  description: 'Software company and digital marketing agency for SMBs, SMEs and enterprises across the US and Canada: AI marketing tools (SEO and AI visibility report, keyword research, content generator), managed SEO, AI search visibility (AEO and GEO), Google Ads and website services, and custom software and AI automation (with partner-delivered EHR/EMR integration).',
   address: [{ '@type': 'PostalAddress', addressLocality: 'Houston', addressRegion: 'TX', addressCountry: 'US' },
     { '@type': 'PostalAddress', addressLocality: 'Murfreesboro', addressRegion: 'TN', addressCountry: 'US' }],
   contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', email: 'support@worlddigital.ai', telephone: '+1-832-834-0680',

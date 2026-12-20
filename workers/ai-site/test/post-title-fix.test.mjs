@@ -30,11 +30,13 @@ const freshDb = () => {
 const insert = (db, slug, title, seoTitle) =>
   db.prepare('INSERT INTO posts (slug, title, seo_title, description, updated_at) VALUES (?, ?, ?, ?, ?)').run(slug, title, seoTitle, 'd', 'old');
 
-test('each new title is the post file title, fits a search result, and is shorter than the old one', () => {
+test('each new title matches the post file (when the post has one), fits a search result, and says why it changed', () => {
   assert.ok(TITLE_FIXES.length >= 1);
   for (const f of TITLE_FIXES) {
-    assert.equal(f.to, mdTitle(f.slug), f.slug);
-    assert.ok(f.from.length > 60, `${f.slug}: the old title was ${f.from.length} characters`);
+    // Posts seeded from content/blog keep their file in step; posts written in the editor have no file.
+    if (existsSync(new URL(`../content/blog/${f.slug}.md`, import.meta.url))) assert.equal(f.to, mdTitle(f.slug), f.slug);
+    else assert.ok(f.why, `${f.slug}: no post file, so the fix must say why it changed`);
+    assert.ok(f.from.length > 60 || f.why, `${f.slug}: the old title was ${f.from.length} characters and no reason is given`);
     assert.ok(f.to.length <= 60, `${f.slug}: ${f.to.length} characters`);
     assert.notEqual(f.from, f.to);
   }

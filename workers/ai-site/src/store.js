@@ -143,7 +143,7 @@ export class Store extends DurableObject {
       }
       // 2026-11-30: meta descriptions for the seeded posts, fitted to search results (exact old text only).
       applyDescriptionFixes((sql, ...values) => this.sql.exec(sql, ...values));
-      // 2026-11-30: a shorter title for the TikTok vs Instagram post (exact old text only).
+      // 2026-11-30 and 2026-12-20: new post titles (exact old text only; see TITLE_FIXES).
       applyTitleFixes((sql, ...values) => this.sql.exec(sql, ...values));
     });
   }

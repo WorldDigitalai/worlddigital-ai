@@ -56,10 +56,16 @@ export const TITLE_FIXES = [
   { slug: "tiktok-vs-instagram-ads",
     from: "TikTok Ads vs Instagram Ads: Which is Right for Your Business?",
     to: "TikTok Ads vs Instagram Ads: Which Fits Your Business?" },
+  // 2026-12-20: leads with the words people search for; this post was written in the editor, so it has no file in content/blog.
+  { slug: "google-ads-management-services-vs-google-ads-manager",
+    from: "Google Ads Management Services vs Google Ads Manager",
+    to: "Google Ads Manager vs Management Services: Which Fits You?",
+    why: "search wording" },
 ];
 
-// Runs once: the kv flag remembers it. The SEO title changes too, but only where it still holds the old title.
-export function applyTitleFixes(exec, flag = 'title_fix_2026_11_30', now = new Date().toISOString()) {
+// Runs once per flag: the kv flag remembers it. A new fix gets a new flag; fixes already applied match no rows, so running them again changes nothing.
+// The SEO title changes too, but only where it still holds the old title.
+export function applyTitleFixes(exec, flag = 'title_fix_2026_12_20', now = new Date().toISOString()) {
   if (first(exec(`SELECT v FROM kv WHERE k = ?`, flag))) return;
   for (const { slug, from, to } of TITLE_FIXES) {
     exec(`UPDATE posts SET title = ?, updated_at = ? WHERE slug = ? AND title = ?`, to, now, slug, from);

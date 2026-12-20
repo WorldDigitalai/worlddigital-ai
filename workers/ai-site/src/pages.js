@@ -129,8 +129,8 @@ const PLAN_OFFER = { '@context': 'https://schema.org', '@type': 'Offer', name: '
   seller: { '@id': `${SITE}/#org` } };
 
 export const PAGES = {
-  '/': { keywords: 'seo software, ai seo tools, marketing software for small business, custom software development, ai automation, software company, seo services, ai visibility checker', body: home, cta: false, tools: false, title: 'SEO, AI Marketing & Custom Software | WorldDigital.ai',
-    description: 'WorldDigital.ai is a software company: AI tools for SEO and AI search visibility, plus custom software, AI automation and integrations for SMBs and enterprises.',
+  '/': { keywords: 'seo software, ai seo tools, marketing software for small business, custom software development, ai automation, software company, digital marketing agency, seo services, ai visibility checker', body: home, cta: false, tools: false, title: 'SEO, AI Marketing & Custom Software | WorldDigital.ai',
+    description: 'Software company and digital marketing agency: AI tools, SEO, AI search visibility and Google Ads, plus custom software and AI automation for SMBs and enterprises.',
     schema: [ORG, { '@context': 'https://schema.org', '@type': 'WebSite', '@id': `${SITE}/#site`, name: 'WorldDigital.ai', url: `${SITE}/`, publisher: { '@id': `${SITE}/#org` } }],
     sitemap: { priority: '1.0', changefreq: 'weekly' } },
   '/services': { keywords: 'digital marketing services for small business, digital marketing company, seo services, google ads management, small business website design', body: services, cta: false, title: 'Managed SEO, Google Ads & Website Services | WorldDigital.ai',
@@ -160,8 +160,8 @@ export const PAGES = {
     description: 'Google Ads for patient bookings, plus Epic, EHR and EMR integration through specialist partners for hospitals, health systems and large clinics.',
     schema: [svc('EHR & EMR integration', '/ehr-emr-integration', 'Google Ads for patient bookings with cost per booked visit, and Epic, EHR and EMR integration delivered through vetted regional integration partners, with WorldDigital.ai as the single point of contact, for hospitals, health systems and large clinics.', 'Google Ads for healthcare, Epic and EHR integration partner matching'),
       crumbs([['Home', '/'], ['Services', '/services'], ['EHR & EMR integration', '/ehr-emr-integration']])], sitemap: { priority: '0.9' } },
-  '/about': { body: about, cta: false, title: 'About WorldDigital.ai | Software Company',
-    description: 'WorldDigital.ai is a software company in Houston, TX and Murfreesboro, TN making AI marketing tools and custom software for businesses across the US and Canada.',
+  '/about': { body: about, cta: false, title: 'About WorldDigital.ai | Software & Marketing Agency',
+    description: 'Software company and digital marketing agency in Houston, TX and Murfreesboro, TN: AI marketing tools, SEO, Google Ads and custom software across the US and Canada.',
     schema: [ORG, crumbs([['Home', '/'], ['About us', '/about']])], sitemap: { priority: '0.7' } },
   '/houston': { keywords: 'houston seo company, seo company houston tx, seo houston, houston seo, web design houston, houston web design, digital marketing agency houston', body: houston, cta: false, title: 'Houston SEO Company & Web Design Houston | WorldDigital.ai',
     description: 'Houston SEO company and digital marketing agency for small businesses: local SEO, AI search, Google Ads (PPC) and web design in Houston, TX, from $199.99/month.',
@@ -207,7 +207,7 @@ export const PAGES = {
     description: 'Custom software development for SMBs, SMEs and enterprises: web apps and portals, AI automation and agents, API and EHR/EMR integrations. Fixed-scope proposals.',
     schema: [svc('Custom software development', '/custom-software', 'Web apps and customer portals, booking and payment apps, AI automation and agents, and API and data integrations. Small projects from $199.99, larger ones by fixed-price quote.', 'Software development'),
       crumbs([['Home', '/'], ['Custom software', '/custom-software']])], sitemap: { priority: '0.9' } },
-  '/contact': { body: contact, cta: false, tools: false, title: 'Contact WorldDigital.ai | Software & Custom Development',
+  '/contact': { body: contact, cta: false, tools: false, title: 'Contact WorldDigital.ai | Software, SEO & Google Ads',
     description: 'Contact us about marketing software, a custom software or AI automation project, an integration or a managed service. We reply in one business day.',
     schema: [{ '@context': 'https://schema.org', '@type': 'ContactPage', name: 'Contact WorldDigital.ai', url: `${SITE}/contact`, about: { '@id': `${SITE}/#org` } },
       crumbs([['Home', '/'], ['Contact', '/contact']])], sitemap: { priority: '0.6' } },

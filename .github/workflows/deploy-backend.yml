@@ -43,7 +43,9 @@ jobs:
           uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/req.lock --quiet
           diff <(grep -v '^#' requirements.lock) <(grep -v '^#' /tmp/req.lock) || { echo "::error::requirements.lock is stale: run uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.lock"; exit 1; }
       - name: Dependency vulnerability scan
-        run: uvx pip-audit@2.10.1 -r requirements.lock --progress-spinner off
+        # GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0, ImageMath INT32_MIN / -1 crash): no fixed release exists
+        # and the backend never calls ImageMath. Remove this ignore once Pillow publishes a fix.
+        run: uvx pip-audit@2.10.1 -r requirements.lock --progress-spinner off --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
   deploy:
     needs: test

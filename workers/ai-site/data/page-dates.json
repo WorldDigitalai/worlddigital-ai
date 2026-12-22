@@ -4,8 +4,8 @@
   "hash": "426242fb07d4ae4c"
  },
  "/services": {
-  "date": "2026-12-20",
-  "hash": "985e79cfe49ff250"
+  "date": "2026-12-22",
+  "hash": "c2d8699e4c9ad738"
  },
  "/ai-seo-agency": {
   "date": "2026-12-12",
@@ -70,6 +70,10 @@
  "/generative-engine-optimization": {
   "date": "2026-12-12",
   "hash": "73f91ee0e892af5e"
+ },
+ "/commercial-industrial-marketing": {
+  "date": "2026-12-22",
+  "hash": "82676f602a7ba02c"
  },
  "/enterprise": {
   "date": "2026-10-29",

@@ -21,6 +21,7 @@ import content from './pages/content-marketing.html';
 import report from './pages/free-seo-report.html';
 import localSeo from './pages/local-seo-services.html';
 import geo from './pages/generative-engine-optimization.html';
+import ci from './pages/commercial-industrial-marketing.html';
 import autopilot from './pages/autopilot-preview.html';
 import { socialBody, socialSchema } from './social.js';
 import unsubscribe from './pages/unsubscribe.html';
@@ -66,6 +67,15 @@ const GEO_FAQ = faq('GEO questions', [
   ['How much do GEO services cost?', 'GEO is included in the SEO &amp; AI Search Visibility plan at $199.99 a month, together with SEO, AI SEO and AEO. No long-term contract.'],
 ]);
 
+const CI_FAQ = faq('C&I marketing questions', [
+  ['What does C&I mean?', 'C&amp;I stands for Commercial &amp; Industrial. It is one term for the B2B market of companies that build, supply, install and service commercial buildings and industrial facilities: manufacturers, distributors, contractors and industrial service providers.'],
+  ['What is C&I marketing?', 'C&amp;I marketing helps commercial &amp; industrial companies get found and chosen by the engineers, facility managers and procurement teams who buy from them: on Google, in AI answers and in Google Ads, on a website that turns visits into bid requests and RFQs.'],
+  ['Do you work with C&I contractors that serve one region?', 'Yes. Regional contractors get local SEO, Google Business Profile work and service-area pages. Manufacturers and distributors that sell nationwide get national SEO and content. Many C&amp;I companies need both, and we plan for it.'],
+  ['How long does SEO take for a C&I company?', 'Fixes to titles, pages and your Google Business Profile can show results within weeks. Ranking for competitive C&amp;I searches usually takes three to six months of steady work.'],
+  ['Can you help us show up in ChatGPT and Google AI Overviews?', 'Yes. We make your capabilities, certifications, products and locations clear and consistent on your site and across the web, add schema and track whether AI assistants mention you. No one can guarantee what an AI says, but we fix the reasons it skips you. See <a href="/generative-engine-optimization">generative engine optimization</a>.'],
+  ['Do you run Google Ads for C&I companies?', 'Yes. We build campaigns around high-intent searches such as a service plus a city or a product plus a specification, track calls, forms and RFQs in GA4, and report on leads, not just clicks. Ad spend is paid to Google directly from your own account.'],
+  ['Is there a long-term contract?', 'No long-term contract. Plans are monthly. The <a href="/help">Help Center</a> explains billing and cancellation.'],
+]);
 const CUSTOM_FAQ = faq('Custom software questions', [
   ['How much does custom software cost?', 'Small projects start at $199.99. Larger apps and portals are priced by scope (screens, users, integrations, data): after a short discovery call you get a free written quote with a fixed price and timeline.'],
   ['Can you build a booking app with online payments?', 'Yes, for studios, salons, spas and clinics: class or appointment booking, deposits or full payment, reminders and an admin view. From $199.99 for small projects.'],
@@ -198,6 +208,10 @@ export const PAGES = {
     description: 'Generative engine optimization (GEO) services: get your brand mentioned and cited by ChatGPT, Google AI Overviews, Gemini and Perplexity. $199.99/month.',
     schema: [svc('Generative engine optimization', '/generative-engine-optimization', 'GEO so AI assistants mention and cite your brand.', 'Generative engine optimization'),
       crumbs([['Home', '/'], ['Services', '/services'], ['Generative engine optimization', '/generative-engine-optimization']])], sitemap: { priority: '0.9' } },
+  '/commercial-industrial-marketing': { keywords: 'commercial and industrial marketing, c&i marketing, industrial marketing agency, industrial marketing, manufacturing marketing agency, seo for manufacturers, industrial seo, b2b marketing agency, contractor marketing agency, electrical contractor marketing, construction marketing agency', body: ci + CI_FAQ.html, tools: false, title: 'Commercial & Industrial (C&I) Marketing | WorldDigital.ai',
+    description: 'Commercial & Industrial (C&I) marketing for manufacturers, distributors and contractors: SEO, AI search visibility, Google Ads and websites that win B2B work.',
+    schema: [svc('Commercial & Industrial (C&I) marketing', '/commercial-industrial-marketing', 'SEO, AI search visibility, Google Ads, websites and technical content for commercial & industrial (C&I) companies.', 'Commercial & industrial marketing'),
+      crumbs([['Home', '/'], ['Services', '/services'], ['Commercial & Industrial (C&I)', '/commercial-industrial-marketing']])], sitemap: { priority: '0.8' } },
   '/enterprise': { keywords: 'multi location seo, multi-location local seo, franchise seo, multi location marketing, enterprise local seo', body: enterprise, title: 'Multi-Location SEO & Franchise SEO | WorldDigital.ai',
     description: 'Multi-location SEO and franchise SEO for brands with many locations: location pages, Google Business Profiles, AI search and Google Ads, priced per location.',
     schema: [svc('Multi-location marketing', '/enterprise', 'Local SEO, AI search and Google Ads across many locations.', 'Multi-location SEO'),

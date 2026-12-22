@@ -125,15 +125,33 @@ resource.labels.service_name="worlddigital-ai-api"
 desktop (best practices was 78-79). Desktop speed 100 on every page except `/social` (99). Mobile speed: home **100** (was
 69-92), the others 99-100 (LCP 1.7 s on simulated slow 4G). **Responsive: 50 pages x 9 sizes, all OK** (was 153 problems).
 
+## 5. Phase 1 security and Secret Manager (2026-12-22)
+
+Approved in chat. Each step was run by the owner in Cloud Shell ("gcp done") and then merged and deployed.
+
+| Finding | What changed | PR / commit | Verification |
+|---|---|---|---|
+| CLD-01, SEC-04, CLD-08 | Phase 1 hardening: monthly billing budget with alerts, `INTERNAL_TOKEN` and `RESEND_API_KEY` in Secret Manager, a read-only account for the site audit, a narrower `github-deploy` account, and a deploy that checks the site token, MongoDB, the email key and the internal token, then returns traffic to the previous revision if a check fails | [PR #3](https://github.com/WorldDigitalai/worlddigital-ai/pull/3), `15899ca` | Deploy run `50952706062`: test and deploy passed, health check passed, no rollback |
+| Dependency scan | Pillow 13.0.0 advisory GHSA-rr9w-vmjp-9cg9 (CVE-2026-13794) failed the pre-deploy scan and blocked the deploy. No fixed Pillow release exists (13.0.0 is the newest) and the backend never calls `ImageMath`. The scan now ignores only that advisory; **remove the ignore once Pillow publishes a fix** | [PR #62](https://github.com/WorldDigitalai/worlddigital-ai/pull/62), `64a9cef` | `pip-audit`: "No known vulnerabilities found, 1 ignored" |
+| SEC-04 (rest) | Nine secrets that were plain Cloud Run settings now go from GitHub secrets into Secret Manager on each deploy and are mounted as secrets: `CEREBRAS_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `STRIPE_WEBHOOK_SECRET`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`, `CLOUDFLARE_API_TOKEN`, `GOOGLE_SERVICE_ACCOUNT_B64`, `BUFFER_API_TOKEN`. A key that is empty in GitHub stays off and its old plain setting is removed. New `backend/migrate-secrets.sh` creates the entries and grants only `github-deploy` access to them | [PR #63](https://github.com/WorldDigitalai/worlddigital-ai/pull/63), `a559a58` | Deploy run `50959862468` (re-run after the script): test and deploy passed, health check passed |
+
+Notes:
+
+- Two deploys stopped at the "Sync shared secrets" step with `PERMISSION_DENIED` because the Cloud Shell script had not run yet, or had not finished. Nothing reached production either time. Running the script and re-running the failed deploy fixed it.
+- Left off because empty in GitHub: `GEMINI_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`, `GOOGLE_SERVICE_ACCOUNT_B64`. All four were already empty before, so nothing changed. Since no Google service-account key is deployed, there is no key to replace with the runtime identity today.
+- `STRIPE_WEBHOOK_SECRET` is now set in the live deploy, so the BUG-02 webhook should be on. The Stripe-side endpoint has not been checked.
+- Not verified from this session: worlddigital.ai itself (the session's network blocks it). The workflow's own health check is the evidence.
+- Rollback for the secrets change: revert `a559a58`. For a failed permission: `bash phase1-hardening.sh rollback` gives `github-deploy` its old broad roles back.
+
 ## Not changed (needs the owner)
 
 | Item | Why it needs you |
 |---|---|
 | SEC-02 least-privilege DB user | Creating a database user and its password is a credential change. Steps in CTO-RECOMMENDATIONS.md |
 | Revoke the Mercury token | In Mercury: Settings → API tokens |
-| CLD-01, SEC-04, CLD-08 | Run `tools/gcp/phase1-hardening.sh` from PR #3 in Cloud Shell, then merge PR #3 |
+| CLD-01, SEC-04, CLD-08 | **Done 2026-12-22** (section 5) |
 | Cloudflare token | Give the CI token "Zone → Workers Routes: Edit" on worlddigital.ai so the crawl-file deploy can sync its routes |
-| BUG-02 switch-on | Create the webhook in Stripe and store its signing secret (steps in the chat reply) |
+| BUG-02 switch-on | Signing secret is now set (section 5). Confirm the webhook endpoint exists in Stripe |
 | CLD-04, CLD-09 | Check the GCP project's billing account; check that the old NAT, router and static IP are deleted |
 | SEC-06 | Branch protection needs GitHub Team (paid) |
 | DB-06 | Whether paid orders should stay longer than 1 year |

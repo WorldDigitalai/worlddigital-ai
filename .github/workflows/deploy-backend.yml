@@ -63,19 +63,42 @@ jobs:
       # Copy them into Secret Manager (a new version only when the value changed), so Cloud Run reads them
       # as secrets instead of plain environment variables. Values are never printed.
       - name: Sync shared secrets into Secret Manager
+        id: sync
         env:
           TOOLS_API_TOKEN: ${{ secrets.TOOLS_API_TOKEN }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          OPENAI_ADMIN_KEY: ${{ secrets.OPENAI_ADMIN_KEY }}
+          ANTHROPIC_ADMIN_KEY: ${{ secrets.ANTHROPIC_ADMIN_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GOOGLE_SERVICE_ACCOUNT_B64: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_B64 }}
+          BUFFER_API_TOKEN: ${{ secrets.BUFFER_API_TOKEN }}
         run: |
           sync() {
             local name=$1 val=$2 cur
             [ -n "$val" ] || { echo "::error::GitHub secret for $name is empty"; exit 1; }
-            cur=$(gcloud secrets versions access latest --secret="$name" --project="$GCP_PROJECT")
+            cur=$(gcloud secrets versions access latest --secret="$name" --project="$GCP_PROJECT" 2>/dev/null || true)
             if [ "$cur" = "$val" ]; then echo "$name: unchanged"
             else printf '%s' "$val" | gcloud secrets versions add "$name" --data-file=- --project="$GCP_PROJECT" >/dev/null; echo "$name: new version added"; fi
           }
           sync INTERNAL_TOKEN "$TOOLS_API_TOKEN"
           sync RESEND_API_KEY "$RESEND_API_KEY"
+          # Keys that used to be plain Cloud Run settings. A key that is empty in GitHub stays off: it is not
+          # mounted and its old plain setting is removed. A key that has a value is mounted from Secret Manager.
+          secrets_out=""; remove_out=""
+          for name in CEREBRAS_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY STRIPE_WEBHOOK_SECRET OPENAI_ADMIN_KEY ANTHROPIC_ADMIN_KEY CLOUDFLARE_API_TOKEN GOOGLE_SERVICE_ACCOUNT_B64 BUFFER_API_TOKEN ; do
+            val=${!name}
+            if [ -n "$val" ]; then
+              cur=$(gcloud secrets versions access latest --secret="$name" --project="$GCP_PROJECT" 2>/dev/null || true)
+              if [ "$cur" = "$val" ]; then echo "$name: unchanged"
+              else printf '%s' "$val" | gcloud secrets versions add "$name" --data-file=- --project="$GCP_PROJECT" >/dev/null; echo "$name: new version added"; fi
+              secrets_out="$secrets_out$name=$name:latest"$'\n'; remove_out="$remove_out,$name"
+            else echo "$name: empty in GitHub, left off"; remove_out="$remove_out,$name"; fi
+          done
+          { echo "remove=$remove_out"; echo "secrets<<EOF"; printf '%s' "$secrets_out"; echo "EOF"; } >> "$GITHUB_OUTPUT"
       - name: Remember the serving revision (for automatic rollback)
         id: prev
         run: |
@@ -89,7 +112,7 @@ jobs:
           region: ${{ env.REGION }}
           project_id: ${{ env.GCP_PROJECT }}
           source: backend
-          flags: "--allow-unauthenticated --min-instances=1 --max-instances=3 --memory=1Gi --cpu-boost --timeout=300 --clear-network --remove-env-vars=TOOLS_API_TOKEN,GH_RESEND_API_KEY"
+          flags: "--allow-unauthenticated --min-instances=1 --max-instances=3 --memory=1Gi --cpu-boost --timeout=300 --clear-network --remove-env-vars=TOOLS_API_TOKEN,GH_RESEND_API_KEY${{ steps.sync.outputs.remove }}"
           env_vars: |
             MONGODB_DB=worlddigital_ai
             PUBLIC_ORIGIN=https://worlddigital.ai
@@ -118,20 +141,11 @@ jobs:
             RAG_OPENAI_TESTS_PER_DAY=140
             RAG_OPENAI_BACKUP_PER_DAY=100
             RAG_READY_LIVE_MAX=3000
-            CEREBRAS_API_KEY=${{ secrets.CEREBRAS_API_KEY }}
             ANTHROPIC_WORKSPACE_ID=wrkspc_01UoCYkSs47KkmB2JSvzmN3m
-            ANTHROPIC_API_KEY=${{ secrets.ANTHROPIC_API_KEY }}
             # optional: admin web research and Gemini trials (both stay off until switched on with a spending cap)
-            GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
-            STRIPE_WEBHOOK_SECRET=${{ secrets.STRIPE_WEBHOOK_SECRET }}
             # optional: switch on more cards on the admin Analytics page (empty = that card says what it needs)
-            OPENAI_ADMIN_KEY=${{ secrets.OPENAI_ADMIN_KEY }}
-            ANTHROPIC_ADMIN_KEY=${{ secrets.ANTHROPIC_ADMIN_KEY }}
-            CLOUDFLARE_API_TOKEN=${{ secrets.CLOUDFLARE_API_TOKEN }}
             CLOUDFLARE_ZONE_ID=${{ secrets.CLOUDFLARE_ZONE_ID }}
-            GOOGLE_SERVICE_ACCOUNT_B64=${{ secrets.GOOGLE_SERVICE_ACCOUNT_B64 }}
             GA4_PROPERTY_ID=${{ secrets.GA4_PROPERTY_ID }}
-            BUFFER_API_TOKEN=${{ secrets.BUFFER_API_TOKEN }}
             SEARCH_CONSOLE_SITE=${{ secrets.SEARCH_CONSOLE_SITE }}
           secrets: |
             MONGODB_URI=MONGODB_URI:5
@@ -141,6 +155,7 @@ jobs:
             DATAFORSEO_PASSWORD=DATAFORSEO_PASSWORD:latest
             STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest
             RESEND_API_KEY=RESEND_API_KEY:latest
+            ${{ steps.sync.outputs.secrets }}
       - name: Send traffic to the new revision
         # Clears any earlier rollback pin, so the health check below really tests the new revision.
         run: gcloud run services update-traffic "$SERVICE" --region="$REGION" --project="$GCP_PROJECT" --to-latest

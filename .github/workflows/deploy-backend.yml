@@ -8,13 +8,22 @@ on:
   pull_request:
     paths: ["backend/**"]
   workflow_dispatch:
+    inputs:
+      check_only:
+        description: "Build and check a new revision without sending it any visitors"
+        type: boolean
+        default: false
+      mongodb_version:
+        description: "MONGODB_URI secret version to use (empty = the one pinned below)"
+        default: ""
 
 # One-time setup: run backend/setup-gcp.sh in Google Cloud Shell. GitHub signs in to Google with
 # Workload Identity Federation (short-lived tokens, no stored service-account key).
 # Most secrets are read from Google Secret Manager (MONGODB_URI, OPENAI_API_KEY, DATAFORSEO_LOGIN,
 # DATAFORSEO_PASSWORD, STRIPE_SECRET_KEY, RESEND_API_KEY, INTERNAL_TOKEN). INTERNAL_TOKEN and RESEND_API_KEY are
 # copied from the GitHub secrets TOOLS_API_TOKEN / RESEND_API_KEY on each deploy (needs tools/gcp/phase1-hardening.sh
-# once). The rest are still passed from GitHub secrets as Cloud Run environment variables; moving them is still to do.
+# once), and so are the nine keys listed in the sync step (needs backend/migrate-secrets.sh once).
+# A new revision is checked on its own address before any visitor reaches it; if the check fails, nothing changes.
 env:
   SERVICE: worlddigital-ai-api
   REGION: us-central1
@@ -112,6 +121,8 @@ jobs:
           region: ${{ env.REGION }}
           project_id: ${{ env.GCP_PROJECT }}
           source: backend
+          no_traffic: true
+          tag: candidate
           flags: "--allow-unauthenticated --min-instances=1 --max-instances=3 --memory=1Gi --cpu-boost --timeout=300 --clear-network --remove-env-vars=TOOLS_API_TOKEN,GH_RESEND_API_KEY${{ steps.sync.outputs.remove }}"
           env_vars: |
             MONGODB_DB=worlddigital_ai
@@ -148,7 +159,7 @@ jobs:
             GA4_PROPERTY_ID=${{ secrets.GA4_PROPERTY_ID }}
             SEARCH_CONSOLE_SITE=${{ secrets.SEARCH_CONSOLE_SITE }}
           secrets: |
-            MONGODB_URI=MONGODB_URI:5
+            MONGODB_URI=MONGODB_URI:${{ inputs.mongodb_version || '5' }}
             INTERNAL_TOKEN=INTERNAL_TOKEN:latest
             OPENAI_API_KEY=OPENAI_API_KEY:latest
             DATAFORSEO_LOGIN=DATAFORSEO_LOGIN:latest
@@ -156,17 +167,45 @@ jobs:
             STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest
             RESEND_API_KEY=RESEND_API_KEY:latest
             ${{ steps.sync.outputs.secrets }}
+      - name: Check the new revision before it gets visitors
+        env:
+          TOKEN: ${{ secrets.TOOLS_API_TOKEN }}
+        run: |
+          url=$(gcloud run services describe "$SERVICE" --region="$REGION" --project="$GCP_PROJECT" --format=json \
+                | jq -r '.status.traffic[] | select(.tag=="candidate") | .url')
+          [ -n "$url" ] || { echo "::error::No address for the new revision"; exit 1; }
+          curl -fsS --retry 3 --retry-all-errors --max-time 60 "$url/api/tools/health" -H "x-internal-token: $TOKEN" -o /tmp/h.json
+          python3 - <<'PY'
+          import json
+          h = json.load(open("/tmp/h.json")); c = h.get("configured", {})
+          print("::notice title=New revision::token " + str(h.get("site_token_match")) + " · " +
+                ", ".join(k + ("" if v else " MISSING") for k, v in c.items() if k != "stripe_mode"))
+          lim = h.get("mongodb_limited_user")
+          if lim: print("::notice title=MongoDB login::limited to the app's own database")
+          else: print("::warning title=MongoDB login::" + ("has rights beyond the app's own database (SEC-02)" if lim is False
+                      else "rights unknown; error: " + str(h.get("mongodb_error"))))
+          need = ("mongodb", "mongodb_write", "resend", "internal_token")
+          raise SystemExit(0 if h.get("site_token_match") and all(c.get(k) for k in need) else 1)
+          PY
       - name: Send traffic to the new revision
-        # Clears any earlier rollback pin, so the health check below really tests the new revision.
+        id: traffic
+        if: ${{ !inputs.check_only }}
         run: gcloud run services update-traffic "$SERVICE" --region="$REGION" --project="$GCP_PROJECT" --to-latest
       - name: Health check
+        if: ${{ !inputs.check_only }}
+        env:
+          TOKEN: ${{ secrets.TOOLS_API_TOKEN }}
         run: |
-          curl -fsS "${{ steps.run.outputs.url }}/api/tools/health" -H "x-internal-token: ${{ secrets.TOOLS_API_TOKEN }}" -o /tmp/h.json
-          python3 -c "import json;h=json.load(open('/tmp/h.json'));c=h.get('configured',{});print('::notice title=Health::token '+str(h.get('site_token_match'))+' · '+', '.join(k+('' if v else ' MISSING') for k,v in c.items() if k!='stripe_mode'));exit(0 if h.get('site_token_match') and c.get('mongodb') and c.get('resend') and c.get('internal_token') else 1)"
-          echo "::notice title=API URL::${{ steps.run.outputs.url }} (set as TOOLS_API_URL in workers/ai-site/wrangler.jsonc)"
+          url=$(gcloud run services describe "$SERVICE" --region="$REGION" --project="$GCP_PROJECT" --format='value(status.url)')
+          curl -fsS --retry 3 --retry-all-errors --max-time 60 "$url/api/tools/health" -H "x-internal-token: $TOKEN" -o /tmp/h.json
+          jq -e '.site_token_match and .configured.mongodb and .configured.mongodb_write and .configured.resend and .configured.internal_token' /tmp/h.json >/dev/null
+          echo "::notice title=API URL::$url (set as TOOLS_API_URL in workers/ai-site/wrangler.jsonc)"
       - name: Roll back traffic if the new revision failed
-        if: failure() && steps.prev.outputs.revision != ''
+        if: failure() && steps.traffic.outcome != 'skipped' && steps.prev.outputs.revision != ''
         run: |
           gcloud run services update-traffic "$SERVICE" --region="$REGION" --project="$GCP_PROJECT" \
             --to-revisions="${{ steps.prev.outputs.revision }}=100"
           echo "::error::Traffic returned to ${{ steps.prev.outputs.revision }}. The site keeps working; fix and redeploy."
+      - name: Remove the check address
+        if: always() && steps.run.outcome == 'success'
+        run: gcloud run services update-traffic "$SERVICE" --region="$REGION" --project="$GCP_PROJECT" --remove-tags=candidate

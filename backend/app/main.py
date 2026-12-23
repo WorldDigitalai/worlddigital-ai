@@ -939,6 +939,23 @@ def admin_backup():
     return Response(backup.export(store().db), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
+def _mongo_rights(db) -> tuple[bool, bool | None]:
+    """(can this login write and read the app's own database, is it limited to that database). A ping alone passes
+    for a login with no rights to the data. The second is None when the server does not say."""
+    try:
+        db["health_check"].replace_one({"_id": "deploy"}, {"_id": "deploy", "at": now()}, upsert=True)
+        rw = db["health_check"].find_one({"_id": "deploy"}) is not None
+    except Exception as e:  # noqa: BLE001
+        log.warning("mongodb write check failed: %s", type(e).__name__)
+        rw = False
+    try:
+        roles = db.command("connectionStatus")["authInfo"]["authenticatedUserRoles"]
+        limited = bool(roles) and all(r.get("db") == db.name for r in roles)
+    except Exception:  # noqa: BLE001  (mongomock, or a server that does not report it)
+        limited = None
+    return rw, limited
+
+
 @app.get("/api/tools/health")
 def health(request: Request):
     s = settings()
@@ -956,8 +973,9 @@ def health(request: Request):
         # Public (or through the site's public proxy): say only whether the service works, never what is configured.
         return {"ok": True, "database": mongo}
     key = s.stripe_secret_key
-    return {"ok": True, "site_token_match": token_match, "mongodb_error": mongo_error, "configured": {
-        "mongodb": mongo,
+    rw, limited = _mongo_rights(store().db) if mongo else (False, None)
+    return {"ok": True, "site_token_match": token_match, "mongodb_error": mongo_error, "mongodb_limited_user": limited, "configured": {
+        "mongodb": mongo, "mongodb_write": rw,
         # True only when the value has the shape of a real key (catches a pasted placeholder name).
         "openai": s.openai_api_key.startswith("sk-"),
         "dataforseo": bool(s.dataforseo_password) and "@" in s.dataforseo_login,

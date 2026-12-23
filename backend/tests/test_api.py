@@ -347,6 +347,7 @@ def test_health_hides_configuration_from_the_public(env):
     c, _ = env
     full = c.get("/api/tools/health").json()  # token, not through the public proxy (deploy check)
     assert full["site_token_match"] is True and "configured" in full
+    assert "mongodb_limited_user" in full
     for headers in ({"x-wd-public": "1"}, {"x-internal-token": "wrong"}):
         h = c.get("/api/tools/health", headers=headers).json()
         assert set(h) == {"ok", "database"} and h["ok"] is True
@@ -507,3 +508,31 @@ def test_zero_cap_never_turns_a_live_provider_off():
     rag_mod._SW_CACHE[0] = None
     assert r.cap("openai") == rag_mod.OPENAI_DAILY_USD and r.cap("openai") > 0
     assert r.cap("groq") == 0   # groq is trials only: zero stays zero
+
+
+def test_health_checks_what_the_database_login_may_do():
+    class Db:
+        name = "worlddigital_ai"
+
+        def __init__(self, roles, write_ok=True):
+            self.roles, self.write_ok, self.doc = roles, write_ok, None
+
+        def __getitem__(self, _):
+            return self
+
+        def replace_one(self, _q, doc, upsert=False):
+            if not self.write_ok:
+                raise RuntimeError("not authorized")
+            self.doc = doc
+
+        def find_one(self, _q):
+            return self.doc
+
+        def command(self, _name):
+            return {"authInfo": {"authenticatedUserRoles": self.roles}}
+
+    own, admin = {"role": "readWrite", "db": "worlddigital_ai"}, {"role": "atlasAdmin", "db": "admin"}
+    assert main._mongo_rights(Db([own])) == (True, True)
+    assert main._mongo_rights(Db([admin])) == (True, False)
+    assert main._mongo_rights(Db([own, admin])) == (True, False)
+    assert main._mongo_rights(Db([], write_ok=False)) == (False, False)

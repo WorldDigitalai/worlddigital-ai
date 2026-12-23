@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: pip install -q playwright==1.48.0 && { timeout 420 python -m playwright install --with-deps chromium >/dev/null || { echo "::warning::browser install slow or failed, retrying once"; sleep 20; timeout 600 python -m playwright install --with-deps chromium >/dev/null; }; }
       - name: Test features

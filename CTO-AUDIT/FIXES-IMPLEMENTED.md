@@ -150,7 +150,7 @@ Notes:
 
 | Item | Why it needs you |
 |---|---|
-| SEC-02 least-privilege DB user | **In progress.** The owner created the user and stored its connection string as a new `MONGODB_URI` version (not checked yet). Next: run the deploy workflow with `check_only` and that version, pin it in `deploy-backend.yml`, then delete the old admin user in Atlas |
+| SEC-02 least-privilege DB user | **In progress.** `MONGODB_URI` version 6 was tested on a revision without visitors (run `51963366767`): MongoDB refused the login, so version 5 stays live. Next: run `backend/set-mongodb-user.sh` in Cloud Shell (tests the login before saving it), pin the version it prints in `deploy-backend.yml`, deploy, then delete the old admin user in Atlas |
 | Revoke the Mercury token | In Mercury: Settings → API tokens |
 | CLD-01, SEC-04, CLD-08 | **Done 2026-12-22** (section 5) |
 | Cloudflare token | Give the CI token "Zone → Workers Routes: Edit" on worlddigital.ai so the crawl-file deploy can sync its routes |

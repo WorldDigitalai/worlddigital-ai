@@ -968,7 +968,7 @@ def health(request: Request):
     except Exception as e:  # noqa: BLE001
         log.warning("mongodb ping failed: %s", type(e).__name__)
         # Never echo the message: it can contain the host or credentials.
-        mongo_error = "wrong password" if type(e).__name__ == "OperationFailure" else type(e).__name__
+        mongo_error = "login refused (user name or password)" if type(e).__name__ == "OperationFailure" else type(e).__name__
     if not token_match or request.headers.get("x-wd-public") == "1":
         # Public (or through the site's public proxy): say only whether the service works, never what is configured.
         return {"ok": True, "database": mongo}
